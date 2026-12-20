@@ -1,6 +1,7 @@
 import { harnessIdSchema } from "../harnesses";
 import { generatedFileDetailsSchema } from "../generated-files";
 import { z } from "zod";
+import { StatusReactionOverridesSchema } from "../slack/status-reactions";
 import { sessionSkillSelectionSchema } from "./skills";
 import { artifactTypeSchema, type AgentResponse, type StoredFileArtifactType } from "./artifacts";
 import { sessionRepositoriesInputSchema } from "./repositories";
@@ -38,6 +39,7 @@ export const slackCallbackContextSchema = z.object({
   model: z.string(),
   reasoningEffort: z.string().optional(),
   reactionMessageTs: z.string().optional(),
+  statusReactions: StatusReactionOverridesSchema.optional(),
   /**
    * Set when the session belongs to an automation rather than an interactive
    * request. A thread follow-up completes through the same callback as an
@@ -305,7 +307,9 @@ export const createSessionInputSchema = createSessionRequestBaseSchema
     githubReview: z.boolean().optional(),
     pitReviewer: z.boolean().optional(),
     pitPart: z
-      .object({ integrationBranch: z.string().regex(/^pit\/[a-z0-9]+(?:-[a-z0-9]+)*-[a-z0-9]{6}$/) })
+      .object({
+        integrationBranch: z.string().regex(/^pit\/[a-z0-9]+(?:-[a-z0-9]+)*-[a-z0-9]{6}$/),
+      })
       .optional(),
   })
   .refine(hasMatchingRepositoryIdentifiers, {

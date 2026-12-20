@@ -22,11 +22,15 @@ export interface StatusTarget {
   messageTs: string;
   threadParentTs?: string;
   traceId?: string;
+  from?: readonly RequestStatus[];
 }
 
 export interface StatusState {
   applied: Map<string, string>;
-  desired: Map<string, { channel: string; ts: string; emoji: string; traceId?: string }>;
+  desired: Map<
+    string,
+    { channel: string; ts: string; emoji: string; stale: readonly string[]; traceId?: string }
+  >;
   running: Map<string, Promise<void>>;
 }
 
@@ -70,6 +74,7 @@ async function drive(deps: StatusDeps, key: string): Promise<void> {
       return;
     }
     const previous = state.applied.get(key);
+    const leftovers = previous === undefined ? want.stale : [previous];
     const added = await attempt(() => deps.add(want.channel, want.ts, want.emoji));
     if (!added.ok && added.error === "ratelimited" && rateWaits === 0) {
       rateWaits += 1;
@@ -88,14 +93,15 @@ async function drive(deps: StatusDeps, key: string): Promise<void> {
       state.running.delete(key);
       return;
     }
-    if (previous !== undefined) {
-      const removed = await attempt(() => deps.remove(want.channel, want.ts, previous));
+    for (const name of new Set(leftovers)) {
+      if (name === want.emoji) continue;
+      const removed = await attempt(() => deps.remove(want.channel, want.ts, name));
       if (!removed.ok && removed.error !== "no_reaction") {
         log.warn("request_status.remove", {
           trace_id: want.traceId,
           channel: want.channel,
           message_ts: want.ts,
-          reaction: previous,
+          reaction: name,
           slack_error: removed.error,
         });
       }
@@ -119,10 +125,11 @@ function enqueue(
   channel: string,
   ts: string,
   emoji: string,
+  stale: readonly string[],
   traceId?: string
 ): Promise<void> {
   const key = `${channel}:${ts}`;
-  deps.state.desired.set(key, { channel, ts, emoji, traceId });
+  deps.state.desired.set(key, { channel, ts, emoji, stale, traceId });
   const running = deps.state.running.get(key);
   if (running !== undefined) return running;
   const run = drive(deps, key);
@@ -138,8 +145,11 @@ export async function setRequestStatus(
   overrides?: StatusReactionOverrides
 ): Promise<void> {
   const emoji = resolveStatusEmoji(status, overrides);
+  const stale = (target.from ?? []).map((from) => resolveStatusEmoji(from, overrides));
   await Promise.all(
-    targetTimestamps(target).map((ts) => enqueue(deps, target.channel, ts, emoji, target.traceId))
+    targetTimestamps(target).map((ts) =>
+      enqueue(deps, target.channel, ts, emoji, stale, target.traceId)
+    )
   );
 }
 

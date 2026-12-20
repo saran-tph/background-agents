@@ -208,3 +208,28 @@ describe("driver bounds and logs", () => {
     expect(lines.some((l) => l.includes("hello secret text"))).toBe(false);
   });
 });
+
+describe("setRequestStatus after a fresh isolate", () => {
+  it("removes the statuses named in from when this isolate never recorded them", async () => {
+    const deps = fakeDeps();
+    await setRequestStatus(deps, { ...target, from: ["received", "working"] }, "done");
+
+    expect(deps.add.mock.calls.map((c) => c[2])).toEqual(["white_check_mark"]);
+    expect(deps.remove.mock.calls.map((c) => c[2]).sort()).toEqual(["eyes", "gear"]);
+  });
+
+  it("removes only the recorded reaction when this isolate applied one", async () => {
+    const deps = fakeDeps();
+    await setRequestStatus(deps, target, "received");
+    await setRequestStatus(deps, { ...target, from: ["received", "working"] }, "working");
+
+    expect(deps.remove.mock.calls.map((c) => c[2])).toEqual(["eyes"]);
+  });
+
+  it("never removes the emoji it is adding", async () => {
+    const deps = fakeDeps();
+    await setRequestStatus(deps, { ...target, from: ["received"] }, "received");
+
+    expect(deps.remove).not.toHaveBeenCalled();
+  });
+});
