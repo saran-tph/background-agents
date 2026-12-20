@@ -1515,6 +1515,7 @@ class TestEnsureCredentialHelperConfigured:
             patch("sandbox_runtime.repository_sync.Path.chmod"),
             patch("sandbox_runtime.repository_sync.Path.exists", return_value=False),
             patch.object(supervisor.repository_boot.synchronizer, "_install_gh_wrapper"),
+            patch.object(supervisor.repository_boot.synchronizer, "_install_pit_git_hooks"),
         ):
             await supervisor.repository_boot.synchronizer.ensure_credentials_configured()
 
@@ -1550,6 +1551,7 @@ class TestEnsureCredentialHelperConfigured:
             ),
             patch("sandbox_runtime.repository_sync.Path.exists", return_value=False),
             patch.object(supervisor.repository_boot.synchronizer, "_install_gh_wrapper"),
+            patch.object(supervisor.repository_boot.synchronizer, "_install_pit_git_hooks"),
         ):
             await supervisor.repository_boot.synchronizer.ensure_credentials_configured()
 

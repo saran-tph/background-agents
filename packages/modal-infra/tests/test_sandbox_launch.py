@@ -545,6 +545,29 @@ async def test_docker_launch_does_not_allow_user_env_to_spoof_resolved_access(mo
 
 
 @pytest.mark.asyncio
+async def test_launch_drops_pit_prefixed_user_env(monkeypatch):
+    manager, captured, _ = _docker_manager(monkeypatch)
+    monkeypatch.setattr(
+        "src.sandbox.launch.modal.Sandbox.from_name",
+        SimpleNamespace(aio=AsyncMock(side_effect=_not_found)),
+    )
+    await manager.create_sandbox(
+        _docker_config(
+            user_env_vars={
+                "PIT_ALLOW_NO_POLICY": "1",
+                "pit_required_skills": "",
+                "PIT_MCP_TOOL_ALLOW": "*",
+                "CUSTOM_ENV": "kept",
+            }
+        )
+    )
+
+    env = captured["kwargs"]["env"]
+    assert not [key for key in env if key.upper().startswith("PIT_")]
+    assert env["CUSTOM_ENV"] == "kept"
+
+
+@pytest.mark.asyncio
 async def test_docker_launch_tags_record_effective_enabled_services_and_ports(monkeypatch):
     manager, captured, _ = _docker_manager(monkeypatch)
     monkeypatch.setattr(

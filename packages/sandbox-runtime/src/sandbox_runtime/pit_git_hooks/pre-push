@@ -1,0 +1,20 @@
+#!/bin/sh
+zero=0000000000000000000000000000000000000000
+status=0
+while read -r _local_ref local_sha remote_ref _remote_sha; do
+  case "$remote_ref" in
+  refs/heads/pit/?*) ;;
+  *)
+    echo "error: push refused: only refs/heads/pit/* may be pushed from a Pit sandbox" >&2
+    status=1
+    continue
+    ;;
+  esac
+  case "$local_sha" in
+  "$zero"*)
+    echo "error: push refused: Pit sandboxes may not delete branches" >&2
+    status=1
+    ;;
+  esac
+done
+exit "$status"

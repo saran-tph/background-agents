@@ -1,0 +1,6 @@
+#!/bin/sh
+if grep -Eiq '^[[:space:]>*-]*(co-authored-by[[:space:]]*:|(🤖[[:space:]]*)?generated (with|by)([^[:alnum:]_]|$))|^[[:space:]]*\*?created with \[' "$1"; then
+  echo "error: commit refused: the message has a Co-Authored-By or Generated with line; remove it" >&2
+  exit 1
+fi
+exit 0

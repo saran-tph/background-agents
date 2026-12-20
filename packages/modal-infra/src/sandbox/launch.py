@@ -158,7 +158,7 @@ class SandboxLauncher:
         env_vars = {
             key: value
             for key, value in (config.user_env_vars or {}).items()
-            if key not in _RESERVED_LAUNCH_ENV_VARS
+            if key not in _RESERVED_LAUNCH_ENV_VARS and not key.upper().startswith("PIT_")
         }
         env_vars.update(
             {

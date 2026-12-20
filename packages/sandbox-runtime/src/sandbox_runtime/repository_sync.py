@@ -18,6 +18,9 @@ if TYPE_CHECKING:
 GH_WRAPPER_REAL_PATH = "/usr/bin/gh"
 GH_WRAPPER_INSTALL_PATH = Path("/usr/local/bin/gh")
 GH_WRAPPER_BODY = Path(__file__).with_name("gh-wrapper.sh").read_text()
+PIT_HOOKS_SOURCE_DIR = Path(__file__).with_name("pit_git_hooks")
+PIT_HOOKS_INSTALL_DIR = Path("/usr/local/share/pit-git-hooks")
+PIT_HOOK_NAMES = ("commit-msg", "pre-push")
 DEFAULT_GIT_CLONE_TIMEOUT_SECONDS = 300.0
 DEFAULT_GIT_FETCH_TIMEOUT_SECONDS = 120.0
 
@@ -154,7 +157,11 @@ class RepositorySynchronizer:
                 shim_available = True
         except OSError as error:
             self.log.warn("credential_helper.shim_write_failed", error=str(error))
-        configs = [("credential.useHttpPath", "true")]
+        self._install_pit_git_hooks()
+        configs = [
+            ("credential.useHttpPath", "true"),
+            ("core.hooksPath", str(PIT_HOOKS_INSTALL_DIR)),
+        ]
         if shim_available:
             configs.insert(0, ("credential.helper", str(shim_path)))
         for key, value in configs:
@@ -178,6 +185,18 @@ class RepositorySynchronizer:
                     stderr=stderr.decode(errors="replace"),
                 )
         self._install_gh_wrapper()
+
+    def _install_pit_git_hooks(self) -> None:
+        try:
+            PIT_HOOKS_INSTALL_DIR.mkdir(parents=True, exist_ok=True)
+            for name in PIT_HOOK_NAMES:
+                target = PIT_HOOKS_INSTALL_DIR / name
+                target.write_text((PIT_HOOKS_SOURCE_DIR / name).read_text())
+                target.chmod(0o755)
+        except OSError as error:
+            raise RuntimeError(
+                f"Cannot install Pit git hooks at {PIT_HOOKS_INSTALL_DIR}: {error}"
+            ) from error
 
     def _install_gh_wrapper(self) -> None:
         real_path = Path(GH_WRAPPER_REAL_PATH)

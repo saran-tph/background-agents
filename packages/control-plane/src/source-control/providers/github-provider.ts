@@ -36,6 +36,7 @@ import {
   SourceControlProviderError,
   parseProviderResponse,
 } from "../errors";
+import { PIT_SANDBOX_TOKEN_PERMISSIONS } from "../../pit/policy";
 import { classifyGitTreeEntry } from "./git-tree";
 import { listBranchesWithCache } from "../branch-cache";
 import {
@@ -1075,7 +1076,7 @@ export class GitHubSourceControlProvider implements SourceControlProvider {
           cacheStore: this.cacheStore,
           userAgent: this.userAgent,
         },
-        { scope }
+        { scope, permissions: PIT_SANDBOX_TOKEN_PERMISSIONS }
       );
       return {
         username: "x-access-token",

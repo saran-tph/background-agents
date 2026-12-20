@@ -41,6 +41,10 @@ const RESERVED_KEYS = new Set([
   "LANG",
 ]);
 
+export function isPitReservedKey(key: string): boolean {
+  return key.toUpperCase().startsWith("PIT_");
+}
+
 export class SecretsValidationError extends Error {}
 
 export interface SecretMetadata {
@@ -62,6 +66,8 @@ export function validateKey(key: string): void {
     throw new SecretsValidationError(
       `Key '${key}' is a model provider credential. Connect the provider under Settings > Model Providers instead`
     );
+  if (isPitReservedKey(key))
+    throw new SecretsValidationError(`Key '${key}' is reserved for Pit (names starting with PIT_)`);
   if (RESERVED_KEYS.has(key.toUpperCase()))
     throw new SecretsValidationError(`Key '${key}' is reserved`);
 }
@@ -133,7 +139,7 @@ export function mergeSecretSources(
     for (const [rawKey, value] of Object.entries(source.secrets)) {
       const key = normalizeKey(rawKey);
       // Legacy rows with provider credential names must not shadow the provider store.
-      if (PROVIDER_CREDENTIAL_ENV_VARS.has(key)) continue;
+      if (PROVIDER_CREDENTIAL_ENV_VARS.has(key) || isPitReservedKey(key)) continue;
       const prevOwner = owner.get(key);
       if (prevOwner !== undefined && prevOwner !== source.label) {
         collisions.push({ key, winner: source.label, loser: prevOwner });

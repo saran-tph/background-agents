@@ -52,6 +52,18 @@ describe("validateKey", () => {
     expect(() => validateKey("SANDBOX_ID")).toThrow(SecretsValidationError);
   });
 
+  it.each(["PIT_ALLOW_NO_POLICY", "PIT_REQUIRED_SKILLS", "pit_mcp_tool_allow", "PIT_", "Pit_Policy"])(
+    "rejects the Pit-reserved name %s",
+    (key) => {
+      expect(() => validateKey(key)).toThrow(/reserved for Pit/);
+    }
+  );
+
+  it("does not reserve names that merely contain PIT", () => {
+    expect(() => validateKey("PITCH_DECK")).not.toThrow();
+    expect(() => validateKey("MY_PIT_KEY")).not.toThrow();
+  });
+
   it("rejects reserved keys case-insensitively", () => {
     expect(() => validateKey("path")).toThrow(SecretsValidationError);
   });
@@ -85,6 +97,15 @@ describe("validateValue", () => {
 
   it("accepts values at max size boundary", () => {
     expect(() => validateValue("a".repeat(MAX_VALUE_SIZE))).not.toThrow();
+  });
+});
+
+describe("mergeSecretSources: Pit-reserved names", () => {
+  it("drops legacy PIT_ rows so they never reach the sandbox env", () => {
+    const merge = mergeSecretSources([
+      { label: "global", secrets: { PIT_ALLOW_NO_POLICY: "1", pit_policy: "{}", KEEP: "v" } },
+    ]);
+    expect(merge.merged).toEqual({ KEEP: "v" });
   });
 });
 

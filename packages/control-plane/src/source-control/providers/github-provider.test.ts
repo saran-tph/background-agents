@@ -575,7 +575,10 @@ describe("GitHubSourceControlProvider", () => {
       expect(mockGetCachedInstallationTokenWithExpiry).toHaveBeenCalledWith(
         fakeAppConfig,
         expect.objectContaining({ userAgent: expect.any(String) }),
-        { scope: repositoryScope }
+        {
+          scope: repositoryScope,
+          permissions: { contents: "write", pull_requests: "read", metadata: "read" },
+        }
       );
     });
 

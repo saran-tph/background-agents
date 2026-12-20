@@ -43,6 +43,14 @@ def isolate_sandbox_credentials(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def isolate_git_hooks_install(monkeypatch, tmp_path):
+    from sandbox_runtime import repository_sync
+
+    monkeypatch.setattr(repository_sync, "PIT_HOOKS_INSTALL_DIR", tmp_path / "pit-git-hooks")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "gitconfig-global"))
+
+
+@pytest.fixture(autouse=True)
 def allow_no_pit_policy(monkeypatch):
     monkeypatch.setenv("PIT_ALLOW_NO_POLICY", "1")
     monkeypatch.delenv("PIT_REQUIRED_SKILLS", raising=False)

@@ -13,6 +13,12 @@ export interface PitPolicy {
   repos: Record<string, PitRepoPolicy>;
 }
 
+export const PIT_SANDBOX_TOKEN_PERMISSIONS = {
+  contents: "write",
+  pull_requests: "read",
+  metadata: "read",
+} as const;
+
 const PIT_BRANCH_RE = /^pit\/[a-z0-9]+(?:-[a-z0-9]+)*-[a-z0-9]{6}$/;
 
 const ATTRIBUTION_LINE: readonly RegExp[] = [
