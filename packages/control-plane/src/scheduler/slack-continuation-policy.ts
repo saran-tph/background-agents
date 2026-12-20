@@ -1,4 +1,5 @@
 import type { SlackAutomationEvent } from "@open-inspect/shared/triggers";
+import type { StatusReactionOverrides } from "@open-inspect/shared/slack";
 import type { SlackCallbackContext } from "@open-inspect/shared/types/session-api";
 import type { AutomationRow, AutomationRunRow } from "../db/automation-store";
 import type { UserStore } from "../db/user-store";
@@ -13,6 +14,7 @@ interface SlackContinuationPolicyDeps {
   continuity: Pick<SessionContinuityService, "resolveActor">;
   attribution: Pick<AutomationAttributionService, "resolve">;
   scmProvider: SourceControlProviderName;
+  statusReactionsFor?: (automationId: string) => StatusReactionOverrides | undefined;
 }
 
 /** Create a fresh actor cache for each delivery, shared by all its matching automations. */
@@ -66,6 +68,7 @@ export class SlackContinuationPolicy implements ContinuationPolicy {
     automation: AutomationRow
   ): ReturnType<ContinuationPolicy["buildPrompt"]> {
     const { event, deps } = this;
+    const statusReactions = deps.statusReactionsFor?.(automation.id);
     const callbackContext: SlackCallbackContext = {
       source: "slack",
       channel: event.channelId,
@@ -76,6 +79,7 @@ export class SlackContinuationPolicy implements ContinuationPolicy {
       repoFullName: formatRunRepositoryLabel(run),
       model: automation.model,
       reasoningEffort: automation.reasoning_effort ?? undefined,
+      ...(statusReactions ? { statusReactions } : {}),
       // The interactive callback must treat this turn as automation-owned.
       automationId: automation.id,
     };

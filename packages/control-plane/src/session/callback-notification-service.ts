@@ -69,6 +69,7 @@ export interface CallbackServiceDeps {
   getSessionId: () => string;
   completeAutomationRun?: AutomationRunCompletionHandler;
   completeGitHubReviewStatus?: GitHubReviewStatusHandler;
+  openPullRequestCount?: (sessionId: string) => Promise<number>;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -141,6 +142,7 @@ export class CallbackNotificationService {
   private readonly sleep: (ms: number) => Promise<void>;
   private readonly completeAutomationRun: AutomationRunCompletionHandler | undefined;
   private readonly completeGitHubReviewStatus: GitHubReviewStatusHandler | undefined;
+  private readonly openPullRequestCount: ((sessionId: string) => Promise<number>) | undefined;
   private _lastToolCallCallbackTs = 0;
   /**
    * When Slack's activity indicator was last (re)asserted for this session, by
@@ -161,6 +163,7 @@ export class CallbackNotificationService {
     this.getSessionId = deps.getSessionId;
     this.completeAutomationRun = deps.completeAutomationRun;
     this.completeGitHubReviewStatus = deps.completeGitHubReviewStatus;
+    this.openPullRequestCount = deps.openPullRequestCount;
     this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
@@ -395,13 +398,19 @@ export class CallbackNotificationService {
       }
 
       const timestamp = Date.now();
+      const openPullRequests =
+        source === "slack" && this.openPullRequestCount
+          ? await this.openPullRequestCount(sessionId).catch(() => 0)
+          : 0;
+      const context =
+        openPullRequests > 0 && isRecord(rawContext) ? { ...rawContext, prOpen: true } : rawContext;
       const callbackData = {
         sessionId,
         messageId,
         success,
         ...(error != null ? { error } : {}),
         timestamp,
-        context: rawContext,
+        context,
       };
       const parsedCallback =
         source === "linear"

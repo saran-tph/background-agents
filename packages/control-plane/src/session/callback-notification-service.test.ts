@@ -65,6 +65,7 @@ function createTestHarness(overrides?: {
   getSessionId?: () => string;
   completeAutomationRun?: CallbackServiceDeps["completeAutomationRun"];
   completeGitHubReviewStatus?: CallbackServiceDeps["completeGitHubReviewStatus"];
+  openPullRequestCount?: CallbackServiceDeps["openPullRequestCount"];
 }) {
   const log = createMockLogger();
   const repository = createMockRepository();
@@ -99,6 +100,7 @@ function createTestHarness(overrides?: {
     getSessionId: overrides?.getSessionId ?? (() => "session-123"),
     completeAutomationRun: overrides?.completeAutomationRun,
     completeGitHubReviewStatus: overrides?.completeGitHubReviewStatus,
+    openPullRequestCount: overrides?.openPullRequestCount,
     sleep,
   };
 
@@ -157,6 +159,35 @@ describe("CallbackNotificationService", () => {
   });
 
   describe("notifyComplete", () => {
+    const SLACK_TURN_CONTEXT = {
+      source: "slack",
+      channel: "C123",
+      threadTs: "111.222",
+      repoFullName: "acme/app",
+      model: "model-1",
+    };
+
+    it.each([
+      { open: 1, expected: true },
+      { open: 0, expected: undefined },
+    ])(
+      "marks the Slack completion prOpen=$expected when open PRs=$open",
+      async ({ open, expected }) => {
+        const h = createTestHarness({ openPullRequestCount: vi.fn(async () => open) });
+        vi.mocked(h.repository.getMessageCallbackContext).mockReturnValue({
+          callback_context: JSON.stringify(SLACK_TURN_CONTEXT),
+          source: "slack",
+        });
+        vi.mocked(h.slackBot.fetch).mockResolvedValue(new Response("ok", { status: 200 }));
+
+        await h.service.notifyComplete("msg-1", true);
+
+        const body = JSON.parse(String(vi.mocked(h.slackBot.fetch).mock.calls[0]?.[1]?.body));
+        expect(body.context.prOpen).toBe(expected);
+        expect(body.context.threadTs).toBe("111.222");
+      }
+    );
+
     it("skips when no callback context", async () => {
       vi.mocked(harness.repository.getMessageCallbackContext).mockReturnValue(null);
 

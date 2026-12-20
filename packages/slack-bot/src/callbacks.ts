@@ -354,6 +354,7 @@ callbacksRouter.post("/complete", async (c) => {
         model: valid.context.model,
         reasoningEffort: valid.context.reasoningEffort,
         statusReactions: valid.context.statusReactions,
+        prOpen: valid.context.prOpen,
       },
       traceId,
     }),

@@ -26,6 +26,10 @@ describe("slackCallbackContextSchema statusReactions", () => {
     ).toBe(false);
   });
 
+  it("keeps the open pull request marker on a completion context", () => {
+    expect(slackCallbackContextSchema.parse({ ...BASE, prOpen: true }).prOpen).toBe(true);
+  });
+
   it("parses a context without an override unchanged", () => {
     expect(slackCallbackContextSchema.parse(BASE).statusReactions).toBeUndefined();
   });

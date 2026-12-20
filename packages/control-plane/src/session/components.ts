@@ -440,6 +440,12 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     completeGitHubReviewStatus: (params) => completeGitHubReviewStatus(env, db, log, params),
     log,
     getSessionId: () => resolvePublicSessionId(sessionCoreRepository.getSession(), durableObjectId),
+    openPullRequestCount: async (sessionId) => {
+      const summary = (await sessionPullRequestStore.summariesForSessions([sessionId])).get(
+        sessionId
+      );
+      return summary ? summary.open + summary.draft : 0;
+    },
   });
 
   const statusService = new SessionStatusService(

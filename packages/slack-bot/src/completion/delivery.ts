@@ -306,6 +306,7 @@ export async function processSlackCompletion(
 }
 
 async function settleRequestStatus(env: Env, job: SlackCompletionJob): Promise<void> {
+  if (job.context.prOpen) return;
   await setStatusReaction(
     env,
     {

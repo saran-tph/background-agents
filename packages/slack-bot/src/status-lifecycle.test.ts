@@ -122,6 +122,31 @@ describe("request status lifecycle in Slack", () => {
     expect(slack.present(PARENT)).toEqual(["white_check_mark"]);
   });
 
+  it("keeps pr-waiting when the completion finds an open pull request", async () => {
+    vi.mocked(extractAgentResponse).mockResolvedValue({
+      textContent: "Done.",
+      toolCalls: [],
+      artifacts: [],
+      mediaArtifacts: [],
+      success: true,
+    });
+    vi.mocked(deliverMediaArtifacts).mockResolvedValue({ uploaded: 0, failed: 0, omitted: 0 });
+    const slack = fakeSlack();
+
+    await setStatusReaction(env(), { channel: CHANNEL, messageTs: MESSAGE }, "pr-waiting", {
+      from: ["working"],
+    });
+    resetWorkingStatusForTests();
+    await processSlackCompletion(
+      completion({
+        context: { repoFullName: "acme/app", model: TEST_MODELS.default, prOpen: true },
+      }),
+      env()
+    );
+
+    expect(slack.present(MESSAGE)).toEqual(["raising_hand"]);
+  });
+
   it("ends with one failed status when the completion reports failure", async () => {
     vi.mocked(extractAgentResponse).mockResolvedValue({
       textContent: "",
