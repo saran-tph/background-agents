@@ -167,6 +167,27 @@ def reasoning_options(model: str, reasoning_effort: str | None) -> dict[str, Any
     return {"effort": reasoning_effort} if reasoning_effort in EFFORT_LEVELS else {}
 
 
+MODEL_ID_MAP_ENV_VAR: Final = "CLAUDE_MODEL_ID_MAP"
+
+
+def upstream_model_id(model: str, environ: Mapping[str, str] | None = None) -> str:
+    """Map the catalog's bare id to the id an Anthropic-compatible gateway expects.
+
+    ``CLAUDE_MODEL_ID_MAP`` is a JSON object such as
+    ``{"claude-sonnet-5-5": "anthropic/claude-sonnet-5.5"}``; unmapped ids pass through.
+    """
+    raw = (os.environ if environ is None else environ).get(MODEL_ID_MAP_ENV_VAR)
+    if not raw:
+        return model
+    mapping = json.loads(raw)
+    if not isinstance(mapping, dict):
+        raise ValueError(f"{MODEL_ID_MAP_ENV_VAR} must be a JSON object")
+    mapped = mapping.get(model, model)
+    if not isinstance(mapped, str):
+        raise ValueError(f"{MODEL_ID_MAP_ENV_VAR} values must be strings")
+    return mapped
+
+
 def with_claude_md_excludes(settings: str, claude_md_excludes: tuple[str, ...]) -> str:
     """``settings`` (a ``--settings`` JSON payload) plus instruction files to skip."""
     if not claude_md_excludes:
@@ -334,7 +355,7 @@ class ClaudeHarness:
             "cwd": str(self.config.workdir),
             "cli_path": str(self.wrapper_path),
             "env": harness_env(self.config.config_dir, self.credential),
-            "model": model,
+            "model": upstream_model_id(model),
             "mcp_servers": mcp_servers,
             "allowed_tools": allowed_tools,
             "disallowed_tools": [*DISALLOWED_TOOLS],
