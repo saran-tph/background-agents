@@ -143,8 +143,6 @@ class ClaudeHarnessConfig:
     tools: ToolServerConfig | None = None
     # Other checkouts of a multi-repository session (``--add-dir``).
     add_dirs: tuple[Path, ...] = ()
-    # Instruction files Claude Code must not load natively (``claudeMdExcludes``).
-    claude_md_excludes: tuple[str, ...] = ()
 
 
 def bare_model_id(model: str | None, default: str) -> str:
@@ -187,16 +185,6 @@ def upstream_model_id(model: str, environ: Mapping[str, str] | None = None) -> s
     if not isinstance(mapped, str):
         raise ValueError(f"{MODEL_ID_MAP_ENV_VAR} values must be strings")
     return mapped
-
-
-def with_claude_md_excludes(settings: str, claude_md_excludes: tuple[str, ...]) -> str:
-    """``settings`` (a ``--settings`` JSON payload) plus instruction files to skip."""
-    if not claude_md_excludes:
-        return settings
-    return json.dumps(
-        {**json.loads(settings), "claudeMdExcludes": list(claude_md_excludes)},
-        separators=(",", ":"),
-    )
 
 
 class ClaudeHarness:
@@ -363,10 +351,7 @@ class ClaudeHarness:
             "disallowed_tools": [*DISALLOWED_TOOLS, *mcp_denied],
             "permission_mode": "dontAsk",
             "system_prompt": system_prompt,
-            "settings": with_claude_md_excludes(
-                mcp_policy_settings(self.config.mcp_servers, self._managed_mcp_allowed),
-                self.config.claude_md_excludes,
-            ),
+            "settings": mcp_policy_settings(self.config.mcp_servers, self._managed_mcp_allowed),
             "setting_sources": ["user"],
             "include_partial_messages": True,
             "forward_subagent_text": False,

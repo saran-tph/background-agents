@@ -225,16 +225,12 @@ class TestOptions:
         assert "add_dirs" not in options
         assert "claudeMdExcludes" not in json.loads(options["settings"])
 
-    async def test_multi_repo_session_adds_members_and_skips_native_workspace_notes(
-        self, tmp_path: Path
-    ) -> None:
-        """The other members reach the CLI as ``--add-dir``; the workspace notes,
-        already in the system prompt, are kept out of its native AGENTS.md load."""
+    async def test_multi_repo_session_adds_members(self, tmp_path: Path) -> None:
+        """The other members reach the CLI as ``--add-dir``."""
         h = Harness(
             tmp_path,
             turns=[[_result(0.1)]],
             add_dirs=(tmp_path / "frontend", tmp_path / "infra"),
-            claude_md_excludes=(str(tmp_path / "AGENTS.md"),),
         )
         await h.harness.open()
         await h.harness.create_session()
@@ -246,7 +242,6 @@ class TestOptions:
             "attribution": {"commit": "", "pr": "", "sessionUrl": False},
             "feedbackDrafts": "off",
             "feedbackSurveyRate": 0,
-            "claudeMdExcludes": [str(tmp_path / "AGENTS.md")],
         }
         assert options["setting_sources"] == ["user"]
 
