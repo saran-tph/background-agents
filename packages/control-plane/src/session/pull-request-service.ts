@@ -34,6 +34,7 @@ import {
   type PullRequestSnapshotInput,
 } from "./pull-request-snapshot";
 import { applyPullRequestSnapshot } from "./pull-request-snapshot-apply";
+import { stripPitAttribution } from "../pit/policy";
 import {
   mapRepositoryTargetError,
   resolveSessionRepositoryTarget,
@@ -395,8 +396,7 @@ export class SessionPullRequestService {
       }
       const prAuth = authResolution.auth ?? appAuth;
 
-      const fullBody =
-        input.body + `\n\n---\n*Created with [${this.deps.appName}](${input.sessionUrl})*`;
+      const fullBody = stripPitAttribution(input.body);
 
       const prResult = await this.deps.sourceControlProvider.createPullRequest(prAuth, {
         repository: repoInfo,

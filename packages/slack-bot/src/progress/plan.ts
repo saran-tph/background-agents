@@ -9,6 +9,7 @@
  */
 
 import type { ToolCallSummary } from "@open-inspect/shared/types/artifacts";
+import { redactTokenShapes } from "../completion/pit-redact";
 
 export type TurnOutcome = "working" | "done" | "failed" | "stopped";
 export type TaskStatus = "in_progress" | "complete" | "error";
@@ -94,7 +95,8 @@ export function buildPlanTasks(
     : [];
   for (const call of toolCalls) {
     const title = stepTitle(call.tool);
-    const detail = formatDetail(call);
+    const rawDetail = formatDetail(call);
+    const detail = rawDetail === undefined ? undefined : redactTokenShapes(rawDetail);
     const last = tasks.at(-1);
     if (last && last.title === title) {
       last.calls += 1;

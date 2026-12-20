@@ -53,6 +53,11 @@ describe("buildPlanTasks", () => {
     expect(other.detail).toBeUndefined();
   });
 
+  it("redacts token shapes from step details", () => {
+    const [grep] = buildPlanTasks([call("grep", "Searched for ghp_0123456789abcdefghij0123456789abcdef")], "done");
+    expect(grep.detail).toBe("Searched for [redacted]");
+  });
+
   it.each([
     ["done", "complete"],
     ["failed", "error"],

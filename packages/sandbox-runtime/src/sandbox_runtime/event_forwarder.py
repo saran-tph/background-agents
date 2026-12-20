@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import secrets
 import time
 from typing import TYPE_CHECKING, Any, Final
@@ -16,6 +17,7 @@ from .event_size import (
     truncate_critical_error,
     truncate_tool_call,
 )
+from .pit_redact import redact_in_place, secret_values
 
 if TYPE_CHECKING:
     from websockets import ClientConnection
@@ -159,6 +161,7 @@ class BufferedEventForwarder:
         relay's cursor) must not advance it on a buffered event: the buffer
         lives only as long as this process.
         """
+        redact_in_place(event, secret_values(os.environ))
         event_type = event.get("type", "unknown")
         event["sandboxId"] = self._sandbox_id
         event["timestamp"] = event.get("timestamp", time.time())

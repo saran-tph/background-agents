@@ -10,6 +10,7 @@ import { isCompletionPosted, markCompletionPosted } from "./delivery-ledger";
 import { extractAgentResponse } from "./extractor";
 import type { SlackCompletionJob } from "./job";
 import { deliverMediaArtifacts } from "./media-upload";
+import { redactTokenShapes } from "./pit-redact";
 import { setAgentSessionStatusBestEffort } from "../activity-status";
 import { settleTurnProgress } from "../progress/progress-message";
 import type { TurnOutcome } from "../progress/plan";
@@ -168,6 +169,9 @@ export async function processSlackCompletion(
     }
     shouldClearReaction = true;
     agentResponse.error = agentResponse.error || job.error;
+    if (agentResponse.textContent)
+      agentResponse.textContent = redactTokenShapes(agentResponse.textContent);
+    if (agentResponse.error) agentResponse.error = redactTokenShapes(agentResponse.error);
 
     if (
       !agentResponse.textContent &&
