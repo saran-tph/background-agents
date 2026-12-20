@@ -7,6 +7,7 @@ import httpx
 import pytest
 
 from sandbox_runtime.entrypoint import build_supervisor
+from sandbox_runtime.harness.pit_required_skills import REQUIRED_DIGESTS_FILE
 from sandbox_runtime.managed_skills import (
     ManagedSkillsClient,
     ManagedSkillsError,
@@ -220,6 +221,26 @@ async def test_materializer_refuses_when_a_required_skill_collides(tmp_path, mon
         await materializer.materialize((MagicMock(path=repository),), tmp_path / "workspace")
 
     assert not (destination / "pit-agent").exists()
+
+
+async def test_materializer_records_digests_of_required_skills(tmp_path, monkeypatch):
+    monkeypatch.setenv("PIT_REQUIRED_SKILLS", "pit-agent")
+    document = _installation(name="pit-agent")
+    client = MagicMock()
+    client.fetch_installation = AsyncMock(return_value=json.dumps(document).encode())
+    destination = tmp_path / "config" / "skills"
+    materializer = ManagedSkillsMaterializer(
+        client,
+        destination,
+        MagicMock(),
+        bundled_skills_path=tmp_path / "missing-bundled",
+    )
+
+    await materializer.materialize((), tmp_path / "workspace")
+
+    content = document["skills"][0]["files"][0]["content"].encode()
+    recorded = json.loads((tmp_path / "config" / REQUIRED_DIGESTS_FILE).read_text())
+    assert recorded == {"pit-agent": {"SKILL.md": hashlib.sha256(content).hexdigest()}}
 
 
 async def test_materializer_ignores_invalid_utf8_during_collision_scan(tmp_path):

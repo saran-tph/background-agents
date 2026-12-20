@@ -16,7 +16,11 @@ import httpx
 
 from .control_plane_fetch import ResponseTooLargeError, fetch_bounded
 from .durable_files import atomic_write_private, fsync_directory
-from .harness.pit_required_skills import required_skill_names
+from .harness.pit_required_skills import (
+    REQUIRED_DIGESTS_FILE,
+    required_skill_names,
+    skill_file_digests,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -598,10 +602,18 @@ class ManagedSkillsMaterializer:
                             for name in sorted(collisions)
                         ],
                     )
+                digests = {
+                    name: skill_file_digests(staging / name)
+                    for name in sorted(set(names) & set(required_skill_names(os.environ)))
+                }
                 self._commit_staging(staging, backup, journal)
             except Exception:
                 self._abort_staging(staging, backup, journal)
                 raise
+            atomic_write_private(
+                self.destination.parent / REQUIRED_DIGESTS_FILE,
+                json.dumps(digests, sort_keys=True),
+            )
         except ManagedSkillsError:
             raise
         except Exception as error:

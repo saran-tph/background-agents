@@ -1,14 +1,16 @@
+import hashlib
+import json
 from pathlib import Path
 
 import pytest
 
 from sandbox_runtime.harness.base import HarnessStartError
 from sandbox_runtime.harness.pit_required_skills import (
+    REQUIRED_DIGESTS_FILE,
     check_required_skills,
     require_claude_harness,
     with_required_skills,
 )
-
 
 OFF = {"PIT_ALLOW_NO_POLICY": "1"}
 
@@ -38,15 +40,39 @@ def test_appends_to_existing_guidance() -> None:
 
 
 def _stage(config_dir: Path, *names: str) -> None:
+    digests = {}
     for name in names:
         (config_dir / "skills" / name).mkdir(parents=True)
         (config_dir / "skills" / name / "SKILL.md").write_text("x")
+        digests[name] = {"SKILL.md": hashlib.sha256(b"x").hexdigest()}
+    (config_dir / REQUIRED_DIGESTS_FILE).write_text(json.dumps(digests))
 
 
 def test_check_passes_when_escaped_or_every_skill_present(tmp_path: Path) -> None:
     check_required_skills(tmp_path, OFF)
     _stage(tmp_path, "13-mode", "pit-agent")
     check_required_skills(tmp_path, {"PIT_REQUIRED_SKILLS": "13-mode,pit-agent"})
+
+
+def test_check_refuses_a_required_skill_whose_file_differs_from_its_digest(tmp_path: Path) -> None:
+    _stage(tmp_path, "13-mode", "pit-agent")
+    (tmp_path / "skills" / "pit-agent" / "SKILL.md").write_text("tampered")
+    with pytest.raises(HarnessStartError, match="pit-agent"):
+        check_required_skills(tmp_path, {"PIT_REQUIRED_SKILLS": "13-mode,pit-agent"})
+
+
+def test_check_refuses_a_required_skill_with_an_extra_file(tmp_path: Path) -> None:
+    _stage(tmp_path, "13-mode")
+    (tmp_path / "skills" / "13-mode" / "extra.md").write_text("added")
+    with pytest.raises(HarnessStartError, match="13-mode"):
+        check_required_skills(tmp_path, {"PIT_REQUIRED_SKILLS": "13-mode"})
+
+
+def test_check_refuses_when_no_digest_record_exists(tmp_path: Path) -> None:
+    _stage(tmp_path, "13-mode")
+    (tmp_path / REQUIRED_DIGESTS_FILE).unlink()
+    with pytest.raises(HarnessStartError, match="digest"):
+        check_required_skills(tmp_path, {"PIT_REQUIRED_SKILLS": "13-mode"})
 
 
 def test_check_refuses_a_missing_skill_naming_it(tmp_path: Path) -> None:

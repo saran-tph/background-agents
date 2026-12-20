@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import TYPE_CHECKING, Final
 
 from .base import HarnessStartError
@@ -12,6 +14,7 @@ REQUIRED_SKILLS_ENV: Final = "PIT_REQUIRED_SKILLS"
 ALLOW_NO_POLICY_ENV: Final = "PIT_ALLOW_NO_POLICY"
 DEFAULT_REQUIRED_SKILLS: Final = ("13-mode", "pit-agent")
 PIT_HARNESS: Final = "claude"
+REQUIRED_DIGESTS_FILE: Final = "pit-required-skill-digests.json"
 
 
 def _names(environ: Mapping[str, str]) -> list[str]:
@@ -32,12 +35,50 @@ def require_claude_harness(harness_id: str, environ: Mapping[str, str]) -> None:
         )
 
 
+def skill_file_digests(skill_dir: Path) -> dict[str, str]:
+    """Relative path to SHA-256 for every file under one installed skill."""
+    return {
+        path.relative_to(skill_dir).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(skill_dir.rglob("*"))
+        if path.is_file()
+    }
+
+
+def _matches_record(skill_dir: Path, expected: object) -> bool:
+    if not isinstance(expected, dict) or not expected:
+        return False
+    if any(path.is_symlink() for path in skill_dir.rglob("*")):
+        return False
+    try:
+        return skill_file_digests(skill_dir) == expected
+    except OSError:
+        return False
+
+
 def check_required_skills(config_dir: Path, environ: Mapping[str, str]) -> None:
-    missing = [n for n in _names(environ) if not (config_dir / "skills" / n / "SKILL.md").is_file()]
+    names = _names(environ)
+    missing = [n for n in names if not (config_dir / "skills" / n / "SKILL.md").is_file()]
     if missing:
         raise HarnessStartError(
             f"Pit required skill(s) missing from the sandbox skill set: {', '.join(missing)}. "
             "Refusing to start the session without them."
+        )
+    if not names:
+        return
+    try:
+        record = json.loads((config_dir / REQUIRED_DIGESTS_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = None
+    if not isinstance(record, dict):
+        raise HarnessStartError(
+            "Pit required skill digest record is missing or unreadable. "
+            "Refusing to start the session without it."
+        )
+    mismatched = [n for n in names if not _matches_record(config_dir / "skills" / n, record.get(n))]
+    if mismatched:
+        raise HarnessStartError(
+            f"Pit required skill(s) differ from their managed content hash: {', '.join(mismatched)}. "
+            "Refusing to start the session."
         )
 
 
