@@ -78,3 +78,11 @@ export type {
   SlackNotifyFailureBody,
   SlackNotifyToolEnvelope,
 } from "./types";
+export {
+  DEFAULT_STATUS_EMOJI,
+  EMOJI_ALLOWLIST,
+  REQUEST_STATUSES,
+  StatusReactionOverridesSchema,
+  resolveStatusEmoji,
+} from "./status-reactions";
+export type { RequestStatus, StatusReactionOverrides } from "./status-reactions";
