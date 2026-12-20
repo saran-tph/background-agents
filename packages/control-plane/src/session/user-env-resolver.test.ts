@@ -293,6 +293,7 @@ function makeHarness(
     encryptionKey?: string;
     /** Omit to model an unset SECRETS_CAP_ENFORCEMENT (fail-closed enforce). */
     capEnforcement?: string;
+    pitPolicy?: string;
     resolveRepoId?: (session: SessionRow) => Promise<number>;
   } = {}
 ) {
@@ -344,7 +345,7 @@ function makeHarness(
     },
     durableObjectId: "do-id-fallback",
     repoSecretsEncryptionKey: options.encryptionKey ?? ENCRYPTION_KEY,
-    env: {} as Env,
+    env: { PIT_POLICY: options.pitPolicy } as Env,
     secretsCapEnforcement: options.capEnforcement,
     log,
   });
@@ -647,6 +648,52 @@ describe("UserEnvResolver", () => {
       // once, which short-circuits on the session's repo_id; the harness
       // default throws if the provider thunk is ever invoked.
       expect(h.resolveRepoIdCalls()).toBe(1);
+    });
+  });
+
+  describe("Pit staging-only secrets", () => {
+    const pitPolicy = JSON.stringify({
+      repos: {
+        "acme/web": {
+          baseBranch: "develop",
+          allowedBaseBranches: ["develop"],
+          neverTargetBranches: ["master", "main", "production"],
+          protectedBranches: [],
+          staging: { envVarNames: ["API_URL"], prodDenyList: ["api.acme.com"] },
+        },
+      },
+    });
+
+    it("refuses a non-staging name without echoing its value", async () => {
+      const h = makeHarness({ pitPolicy });
+      h.db.providerAuthRows = providerAuthRows(API_KEY_MODES);
+      h.db.globalSecretRows = await secretRows({ STRIPE_KEY: "sk_live_topsecret" });
+
+      const failure = await h.resolver.getUserEnvVars().then(
+        () => null,
+        (e: Error) => e
+      );
+
+      expect(failure?.message).toContain("STRIPE_KEY");
+      expect(failure?.message).not.toContain("sk_live_topsecret");
+    });
+
+    it("refuses a prod-looking value", async () => {
+      const h = makeHarness({ pitPolicy });
+      h.db.providerAuthRows = providerAuthRows(API_KEY_MODES);
+      h.db.globalSecretRows = await secretRows({ API_URL: "https://api.acme.com" });
+
+      await expect(h.resolver.getUserEnvVars()).rejects.toThrow(/API_URL/);
+    });
+
+    it("passes staging secrets through", async () => {
+      const h = makeHarness({ pitPolicy });
+      h.db.providerAuthRows = providerAuthRows(API_KEY_MODES);
+      h.db.globalSecretRows = await secretRows({ API_URL: "https://staging.acme.dev" });
+
+      await expect(h.resolver.getUserEnvVars()).resolves.toEqual({
+        API_URL: "https://staging.acme.dev",
+      });
     });
   });
 

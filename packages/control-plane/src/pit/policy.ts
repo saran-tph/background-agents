@@ -1,6 +1,12 @@
+export interface PitStagingPolicy {
+  envVarNames: string[];
+  prodDenyList: string[];
+}
+
 export interface PitRepoPolicy {
   baseBranch: string;
   protectedBranches: string[];
+  staging?: PitStagingPolicy;
 }
 
 export interface PitPolicy {
@@ -10,8 +16,8 @@ export interface PitPolicy {
 const PIT_BRANCH_RE = /^pit\/[a-z0-9]+(?:-[a-z0-9]+)*-[a-z0-9]{6}$/;
 
 const ATTRIBUTION_LINE: readonly RegExp[] = [
-  /^\s*co-authored-by:/i,
-  /^\s*(?:🤖\s*)?generated with\b/i,
+  /^[\s>*-]*co-authored-by\s*:/i,
+  /^[\s>*-]*(?:🤖\s*)?generated (?:with|by)\b/i,
   /^\s*\*?created with \[/i,
 ];
 
@@ -33,9 +39,52 @@ export function parsePitPolicy(raw: string | undefined): PitPolicy | null {
     ) {
       throw new Error(`PIT_POLICY repo ${slug} is malformed`);
     }
-    repos[slug.toLowerCase()] = { baseBranch: entry.baseBranch, protectedBranches: branches };
+    const staging = entry.staging;
+    if (
+      staging !== undefined &&
+      !(
+        Array.isArray(staging?.envVarNames) &&
+        staging.envVarNames.every((n) => typeof n === "string") &&
+        Array.isArray(staging.prodDenyList) &&
+        staging.prodDenyList.every((n) => typeof n === "string")
+      )
+    ) {
+      throw new Error(`PIT_POLICY repo ${slug} staging is malformed`);
+    }
+    repos[slug.toLowerCase()] = {
+      baseBranch: entry.baseBranch,
+      protectedBranches: branches,
+      ...(staging ? { staging } : {}),
+    };
   }
   return { repos };
+}
+
+export function checkPitEnv(
+  policy: PitPolicy | null,
+  repoSlug: string,
+  env: Readonly<Record<string, string>>
+): string | null {
+  if (policy === null) return null;
+  const repo = policy.repos[repoSlug.toLowerCase()];
+  if (!repo) return `Secrets refused: ${repoSlug} is not managed by Pit`;
+  const allowed = new Set((repo.staging?.envVarNames ?? []).map((n) => n.toUpperCase()));
+  const deny = (repo.staging?.prodDenyList ?? []).map((d) => d.toLowerCase());
+  const notStaging: string[] = [];
+  const prodValue: string[] = [];
+  for (const [name, value] of Object.entries(env)) {
+    if (!allowed.has(name.toUpperCase())) notStaging.push(name);
+    else if (deny.some((d) => value.toLowerCase().includes(d))) prodValue.push(name);
+  }
+  if (notStaging.length === 0 && prodValue.length === 0) return null;
+  const parts: string[] = [];
+  if (notStaging.length > 0) {
+    parts.push(`not in the staging env list of ${repoSlug}: ${notStaging.join(", ")}`);
+  }
+  if (prodValue.length > 0) {
+    parts.push(`value looks like production: ${prodValue.join(", ")}`);
+  }
+  return `Secrets refused (staging only): ${parts.join("; ")}`;
 }
 
 export function checkPitBase(
@@ -71,6 +120,18 @@ export function checkPitPushBranch(policy: PitPolicy | null, repoSlug: string, r
     return `Push refused: branch ${branch} must match pit/<slug>-<6-char id> in ${repoSlug}`;
   }
   return null;
+}
+
+const TITLE_ATTRIBUTION_TAIL = /[\s\-–—|]*(?:🤖\s*)?(?:co-authored-by\s*:|generated (?:with|by)\b).*$/i;
+
+export function stripPitTitle(title: string): string {
+  return stripPitAttribution(title)
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .join(" ")
+    .replace(TITLE_ATTRIBUTION_TAIL, "")
+    .trim();
 }
 
 export function stripPitAttribution(text: string): string {

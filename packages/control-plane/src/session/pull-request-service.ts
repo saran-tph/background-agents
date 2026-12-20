@@ -34,7 +34,7 @@ import {
   type PullRequestSnapshotInput,
 } from "./pull-request-snapshot";
 import { applyPullRequestSnapshot } from "./pull-request-snapshot-apply";
-import { stripPitAttribution } from "../pit/policy";
+import { stripPitAttribution, stripPitTitle } from "../pit/policy";
 import {
   mapRepositoryTargetError,
   resolveSessionRepositoryTarget,
@@ -319,6 +319,14 @@ export class SessionPullRequestService {
       if (pitPushError) {
         return { kind: "error", status: 400, error: pitPushError };
       }
+      const title = stripPitTitle(input.title);
+      if (title === "") {
+        return {
+          kind: "error",
+          status: 400,
+          error: "Pull request refused: the title is empty once attribution is removed",
+        };
+      }
 
       // The claim above serializes in-flight creation; this scan catches PRs
       // persisted by earlier (completed) requests. Only a PR on the same head
@@ -400,7 +408,7 @@ export class SessionPullRequestService {
 
       const prResult = await this.deps.sourceControlProvider.createPullRequest(prAuth, {
         repository: repoInfo,
-        title: input.title,
+        title,
         body: fullBody,
         sourceBranch: sanitizedHeadBranch,
         targetBranch: baseBranch,

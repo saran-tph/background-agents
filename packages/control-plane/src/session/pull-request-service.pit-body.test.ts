@@ -10,6 +10,24 @@ describe("Pit PR body", () => {
       expect.objectContaining({ body: "What changed" })
     );
   });
+  it("strips attribution from the title", async () => {
+    const h = createPitHarness(null);
+    await h.createPullRequest(
+      createPitInput({ title: "Fix login 🤖 Generated with [Claude Code](https://x)" })
+    );
+    expect(h.provider.createPullRequest).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ title: "Fix login" })
+    );
+  });
+  it("refuses a title that is only attribution", async () => {
+    const h = createPitHarness(null);
+    const result = await h.createPullRequest(
+      createPitInput({ title: "Co-Authored-By: A <a@b.c>" })
+    );
+    expect(result).toMatchObject({ kind: "error", status: 400 });
+    expect(h.provider.createPullRequest).not.toHaveBeenCalled();
+  });
   it("strips agent-written attribution", async () => {
     const h = createPitHarness(null);
     await h.createPullRequest(
