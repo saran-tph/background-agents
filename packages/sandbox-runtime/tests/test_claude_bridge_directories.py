@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import threading
 from unittest.mock import MagicMock, patch
+
+import pytest
 
 
 class TestBridgeDirectories:
@@ -207,3 +211,55 @@ class TestBridgeDirectories:
         assert prompt is not None
         assert prompt.endswith("[guidance truncated at 64 KiB]")
         assert len(prompt) < 64 * 1024 + 200
+
+    def test_symlinked_parent_dir_to_outside_repo_is_not_read(self, tmp_path):
+        from sandbox_runtime.claude_stager import ClaudeHarnessHandoff
+
+        workspace = tmp_path / "workspace"
+        outside = tmp_path / "outside"
+        workspace.mkdir()
+        outside.mkdir()
+        (outside / "CLAUDE.md").write_text("# outside secret rules")
+        (workspace / "linkdir").symlink_to(outside, target_is_directory=True)
+        handoff = ClaudeHarnessHandoff(
+            workspace / "linkdir", tmp_path / "config", True, workspace_dir=workspace
+        )
+
+        config = self._build(tmp_path, handoff)
+
+        assert config.system_prompt_append is None
+
+    def test_symlinked_parent_dir_to_inside_repo_is_not_read(self, tmp_path):
+        from sandbox_runtime.claude_stager import ClaudeHarnessHandoff
+
+        workspace = tmp_path / "workspace"
+        (workspace / "api").mkdir(parents=True)
+        (workspace / "api" / "CLAUDE.md").write_text("# api rules")
+        (workspace / "linkdir").symlink_to(workspace / "api", target_is_directory=True)
+        handoff = ClaudeHarnessHandoff(
+            workspace / "linkdir", tmp_path / "config", True, workspace_dir=workspace
+        )
+
+        config = self._build(tmp_path, handoff)
+
+        assert config.system_prompt_append is None
+
+    @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="mkfifo unavailable")
+    def test_fifo_named_claude_md_does_not_block(self, tmp_path):
+        from sandbox_runtime.claude_stager import ClaudeHarnessHandoff
+
+        repo = tmp_path / "api"
+        repo.mkdir()
+        os.mkfifo(repo / "CLAUDE.md")
+        handoff = ClaudeHarnessHandoff(repo, tmp_path / "config", True)
+        result: dict[str, object] = {}
+
+        def run() -> None:
+            result["config"] = self._build(tmp_path, handoff)
+
+        reader = threading.Thread(target=run, daemon=True)
+        reader.start()
+        reader.join(timeout=10)
+
+        assert not reader.is_alive(), "guidance read blocked on a FIFO"
+        assert result["config"].system_prompt_append is None

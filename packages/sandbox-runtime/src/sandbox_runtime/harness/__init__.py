@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import stat
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -207,10 +208,10 @@ def _mcp_servers_from(session_config: dict[str, object]) -> tuple[dict[str, obje
 
 def _claude_guidance(workdir: Path, workspace_dir: Path | None) -> str | None:
     if workspace_dir is None:
-        return _repository_guidance(workdir)
-    sections = [_repository_guidance(workspace_dir, multi_repo=True)]
+        return _repository_guidance(workdir, root=workdir)
+    sections = [_repository_guidance(workspace_dir, root=workspace_dir, multi_repo=True)]
     if workdir != workspace_dir:
-        sections.append(_repository_guidance(workdir, primary=True))
+        sections.append(_repository_guidance(workdir, root=workspace_dir, primary=True))
     return "\n\n".join(text for text in sections if text) or None
 
 
@@ -219,8 +220,10 @@ GUIDANCE_TRUNCATED_MARKER = "[guidance truncated at 64 KiB]"
 
 
 def _repository_guidance(
-    directory: Path, *, multi_repo: bool = False, primary: bool = False
+    directory: Path, *, root: Path, multi_repo: bool = False, primary: bool = False
 ) -> str | None:
+    if _has_symlink_below(root, directory):
+        return None
     names = ("AGENTS.md",) if multi_repo else ("AGENTS.md", "CLAUDE.md")
     sections = []
     for name in names:
@@ -235,17 +238,33 @@ def _repository_guidance(
     return "\n\n".join(sections) or None
 
 
+def _has_symlink_below(root: Path, directory: Path) -> bool:
+    try:
+        relative = directory.relative_to(root)
+    except ValueError:
+        return True
+    current = root
+    for part in relative.parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
+
+
 def _contained_guidance_text(directory: Path, name: str) -> str | None:
-    path = directory / name
-    if path.is_symlink() or not path.is_file():
+    try:
+        fd = os.open(directory / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
         return None
     try:
-        resolved = path.resolve(strict=True)
-        resolved.relative_to(directory.resolve())
-        with path.open("rb") as handle:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as handle:
             raw = handle.read(GUIDANCE_MAX_BYTES + 1)
-    except (OSError, ValueError):
+    except OSError:
         return None
+    finally:
+        os.close(fd)
     text = raw[:GUIDANCE_MAX_BYTES].decode("utf-8", errors="replace").strip()
     if len(raw) > GUIDANCE_MAX_BYTES:
         text = f"{text}\n\n{GUIDANCE_TRUNCATED_MARKER}"
