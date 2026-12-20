@@ -132,6 +132,28 @@ describe("checkPitSession", () => {
       /PIT_POLICY/
     );
   });
+  it.each(["vercel", "e2b", "daytona", "ec2", "boat", "docker", " Vercel "])(
+    "refuses sandbox provider %s when a policy is set, before reading the catalog",
+    async (SANDBOX_PROVIDER) => {
+      const refusal = await checkPitSession(
+        { ...env, SANDBOX_PROVIDER },
+        { harness: "claude" },
+        never
+      );
+      expect(refusal).toMatch(/only on Modal/);
+    }
+  );
+  it.each([undefined, "", "modal", "MODAL", "modal-vm"])(
+    "admits sandbox provider %j",
+    async (SANDBOX_PROVIDER) => {
+      const { db } = fakeCatalog(globalPair);
+      expect(
+        await checkPitSession({ ...env, SANDBOX_PROVIDER }, { harness: "claude" }, () =>
+          loadEffectiveSkills(db, resolved(["s-13", "s-pit"]))
+        )
+      ).toBeNull();
+    }
+  );
   it("admits the claude harness carrying the enabled global skills", async () => {
     expect(
       await admit([...globalPair, { id: "x", name: "x" }], resolved(["s-13", "s-pit", "x"]))

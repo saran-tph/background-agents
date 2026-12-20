@@ -37,6 +37,7 @@ import { modelProviderAccountAdapterRegistry } from "../auth/model-provider-acco
 import { credentialFieldsToEnv } from "../model-providers/credential-env";
 import type { SqlDatabase } from "../db/sql-database";
 import type { Logger } from "../logger";
+import { pitPolicyRefusal } from "../pit/enforcement";
 import { checkPitEnv, parsePitPolicy } from "../pit/policy";
 import { resolvePublicSessionId } from "./public-session-id";
 import { buildSessionTargetSecretSources } from "./session-target-secrets";
@@ -225,6 +226,11 @@ export class UserEnvResolver {
       context: { session_id: session.id },
     });
 
+    const policyRefusal = pitPolicyRefusal(this.env);
+    if (policyRefusal) {
+      this.log.error("pit.secrets_refused", { session_id: session.id });
+      throw new Error(policyRefusal);
+    }
     const pitPolicy = parsePitPolicy(this.env.PIT_POLICY);
     for (const member of members) {
       const refusal = checkPitEnv(pitPolicy, `${member.repoOwner}/${member.repoName}`, merge.merged);

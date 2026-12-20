@@ -10,7 +10,10 @@ export interface PitEnforcementEnv {
   PIT_POLICY?: string;
   PIT_REQUIRED_SKILLS?: string;
   PIT_ALLOW_NO_POLICY?: string;
+  SANDBOX_PROVIDER?: string;
 }
+
+const PIT_SANDBOX_PROVIDERS: readonly string[] = ["modal", "modal-vm"];
 
 export type PitPolicyState = "ok" | "missing" | "invalid" | "unsafe-off";
 
@@ -105,6 +108,10 @@ export async function checkPitSession(
   const policyRefusal = pitPolicyRefusal(env);
   if (policyRefusal) return policyRefusal;
   if (pitPolicyState(env) === "unsafe-off" && !isSet(env.PIT_REQUIRED_SKILLS)) return null;
+  const provider = env.SANDBOX_PROVIDER?.trim().toLowerCase() || "modal";
+  if (!PIT_SANDBOX_PROVIDERS.includes(provider)) {
+    return `Session refused: Pit runs only on Modal sandboxes, not SANDBOX_PROVIDER=${provider} (the PIT_ env filter and the sandbox guards ship in the Modal launcher only)`;
+  }
   if (session.harness !== PIT_HARNESS) {
     return `Session refused: Pit runs only the ${PIT_HARNESS} harness, not ${session.harness}`;
   }

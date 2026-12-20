@@ -294,6 +294,7 @@ function makeHarness(
     /** Omit to model an unset SECRETS_CAP_ENFORCEMENT (fail-closed enforce). */
     capEnforcement?: string;
     pitPolicy?: string;
+    requirePolicy?: boolean;
     resolveRepoId?: (session: SessionRow) => Promise<number>;
   } = {}
 ) {
@@ -345,7 +346,10 @@ function makeHarness(
     },
     durableObjectId: "do-id-fallback",
     repoSecretsEncryptionKey: options.encryptionKey ?? ENCRYPTION_KEY,
-    env: { PIT_POLICY: options.pitPolicy } as Env,
+    env: {
+      PIT_POLICY: options.pitPolicy,
+      PIT_ALLOW_NO_POLICY: options.requirePolicy ? "" : "1",
+    } as Env,
     secretsCapEnforcement: options.capEnforcement,
     log,
   });
@@ -684,6 +688,20 @@ describe("UserEnvResolver", () => {
       h.db.globalSecretRows = await secretRows({ API_URL: "https://api.acme.com" });
 
       await expect(h.resolver.getUserEnvVars()).rejects.toThrow(/API_URL/);
+    });
+
+    it("refuses to resolve when PIT_POLICY is absent", async () => {
+      const h = makeHarness({ requirePolicy: true });
+      h.db.providerAuthRows = providerAuthRows(API_KEY_MODES);
+      h.db.globalSecretRows = await secretRows({ STRIPE_KEY: "sk_live_topsecret" });
+
+      await expect(h.resolver.getUserEnvVars()).rejects.toThrow(/PIT_POLICY is not set/);
+    });
+
+    it("refuses to resolve when PIT_POLICY is invalid", async () => {
+      const h = makeHarness({ requirePolicy: true, pitPolicy: "{not json" });
+
+      await expect(h.resolver.getUserEnvVars()).rejects.toThrow(/PIT_POLICY/);
     });
 
     it("passes staging secrets through", async () => {
