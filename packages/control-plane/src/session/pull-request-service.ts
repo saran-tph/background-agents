@@ -1,6 +1,7 @@
 import { generateBranchName } from "@open-inspect/shared/git";
 import type { ScmSettings } from "@open-inspect/shared/types/integrations";
 import { checkPitAgentBase, isPitPartPr, pitIntegrationOf } from "../pit/base-policy";
+import { redactOutbound } from "../pit/outbound-redaction";
 import { toDisplayStatus } from "@open-inspect/shared/types/artifacts";
 import type {
   SessionPullRequestRecord,
@@ -167,6 +168,8 @@ export interface PullRequestServiceDeps {
   /** Display name used in the PR body footer (e.g. "Created with [name](url)"). */
   appName: string;
   pitPolicy?: PitPolicy | null;
+  /** Secret values stripped from PR titles and bodies before they leave the control plane. */
+  outboundSecrets?: readonly string[];
   /**
    * D1 authority store for session PR records (design §4). The write is
    * best-effort: an upsert failure still leaves the mirror updated.
@@ -432,11 +435,12 @@ export class SessionPullRequestService {
       }
       const prAuth = authResolution.auth ?? appAuth;
 
-      const fullBody = stripPitAttribution(input.body);
+      const secrets = this.deps.outboundSecrets ?? [];
+      const fullBody = redactOutbound(stripPitAttribution(input.body), secrets);
 
       const prResult = await this.deps.sourceControlProvider.createPullRequest(prAuth, {
         repository: repoInfo,
-        title,
+        title: redactOutbound(title, secrets),
         body: fullBody,
         sourceBranch: sanitizedHeadBranch,
         targetBranch: baseBranch,

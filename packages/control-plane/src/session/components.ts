@@ -1,5 +1,6 @@
 import { SessionMcpContext } from "./mcp-context";
 import { pitPolicyRefusal } from "../pit/enforcement";
+import { outboundSecretValues } from "../pit/outbound-redaction";
 /**
  * Composition root for one session runtime.
  *
@@ -868,6 +869,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
         messenger,
         appName: resolveAppName(env),
         pitPolicy: parsePitPolicy(env.PIT_POLICY),
+        outboundSecrets: outboundSecretValues(env),
         sessionPullRequests: sessionPullRequestStore,
         resolveScmSettings: (repo) => resolveScmSettings(db, repo),
       });

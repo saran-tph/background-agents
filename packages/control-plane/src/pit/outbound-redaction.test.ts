@@ -1,0 +1,29 @@
+import { describe, expect, it } from "vitest";
+import { outboundSecretValues, redactOutbound } from "./outbound-redaction";
+
+const SECRET = "sk-live-abcdef123456";
+
+describe("outboundSecretValues", () => {
+  it("collects secret-named values of at least the sandbox minimum length, in every encoded form", () => {
+    const values = outboundSecretValues({ API_TOKEN: SECRET, PLAIN: "visible-value-here" });
+    expect(values).toContain(SECRET);
+    expect(values).toContain(encodeURIComponent(SECRET));
+    expect(values).toContain(Buffer.from(SECRET).toString("base64"));
+    expect(values.some((v) => v.includes("visible-value"))).toBe(false);
+  });
+
+  it("ignores short secret-named values and non-string entries", () => {
+    expect(outboundSecretValues({ DB_PASSWORD: "short", ENABLED_KEY: 42 as unknown as string })).toEqual([]);
+  });
+});
+
+describe("redactOutbound", () => {
+  it("replaces every raw and encoded form of a secret in outbound text", () => {
+    const values = outboundSecretValues({ API_TOKEN: SECRET });
+    const text = `title ${SECRET} body ${encodeURIComponent(SECRET)} b64 ${Buffer.from(SECRET).toString("base64")}`;
+    const out = redactOutbound(text, values);
+    expect(out).not.toContain(SECRET);
+    expect(out).not.toContain(encodeURIComponent(SECRET));
+    expect(out).not.toContain(Buffer.from(SECRET).toString("base64"));
+  });
+});
