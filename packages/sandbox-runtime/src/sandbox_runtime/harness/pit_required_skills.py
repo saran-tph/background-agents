@@ -36,7 +36,6 @@ def require_claude_harness(harness_id: str, environ: Mapping[str, str]) -> None:
 
 
 def skill_file_digests(skill_dir: Path) -> dict[str, str]:
-    """Relative path to SHA-256 for every file under one installed skill."""
     return {
         path.relative_to(skill_dir).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
         for path in sorted(skill_dir.rglob("*"))

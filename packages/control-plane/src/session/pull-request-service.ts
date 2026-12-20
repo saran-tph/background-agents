@@ -168,7 +168,6 @@ export interface PullRequestServiceDeps {
   /** Display name used in the PR body footer (e.g. "Created with [name](url)"). */
   appName: string;
   pitPolicy?: PitPolicy | null;
-  /** Secret values stripped from PR titles and bodies before they leave the control plane. */
   outboundSecrets?: readonly string[];
   /**
    * D1 authority store for session PR records (design §4). The write is

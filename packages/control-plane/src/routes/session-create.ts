@@ -457,7 +457,6 @@ export async function handleCreateSession(
     vncEnabled,
     sandboxSettings,
     spawnSource,
-    // Only the configured janitor token can mark a part session.
     pitPart: isPitJanitor(ctx.principal, env.PIT_JANITOR_TOKEN_ID) ? (body.pitPart ?? null) : null,
     githubReview:
       (spawnSource === "github-bot" && body.githubReview === true) ||

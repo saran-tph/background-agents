@@ -1,5 +1,4 @@
 const SECRET_NAME_RE = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)/i;
-/** Matches the sandbox's pit_redact.py MIN_SECRET_LENGTH so both sides redact the same values. */
 export const PIT_MIN_SECRET_LENGTH = 8;
 export const PIT_REDACTED = "[redacted]";
 
@@ -25,7 +24,6 @@ function variantsOf(value: string): string[] {
   return [...forms];
 }
 
-/** Every secret-looking env value, in the raw, URL, base64 and JSON-escaped forms it can leave in text. */
 export function outboundSecretValues(env: object): string[] {
   const found = new Set<string>();
   for (const [name, raw] of Object.entries(env)) {

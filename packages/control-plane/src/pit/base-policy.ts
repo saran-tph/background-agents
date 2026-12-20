@@ -66,7 +66,6 @@ export function pitIntegrationOf(head: string): string | null {
   return PIT_BRANCH_RE.test(integration) ? integration : null;
 }
 
-/** Only the janitor's own personal access token (configured by id) may mark a part session. */
 export function isPitJanitor(principal: Principal | undefined, janitorTokenId: string | undefined): boolean {
   return (
     principal?.kind === "personal-access-token" && !!janitorTokenId && principal.tokenId === janitorTokenId
