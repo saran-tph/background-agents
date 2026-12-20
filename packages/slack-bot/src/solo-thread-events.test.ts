@@ -44,6 +44,7 @@ vi.mock("@open-inspect/shared/slack", async () => {
 
 import app from "./index";
 import { clearBotIdentityCache } from "./bot-identity";
+import { resetWorkingStatusForTests } from "./reactions";
 import { RepoClassifier } from "./classifier";
 import { clearEnvironmentsLocalCache } from "./classifier/environments";
 import { clearLocalCache } from "./classifier/repos";
@@ -76,6 +77,7 @@ describe("solo threads: untagged follow-ups from the thread's only poster", () =
   let consoleSpies: Array<MockInstance<typeof console.log>>;
 
   beforeEach(() => {
+    resetWorkingStatusForTests();
     vi.clearAllMocks();
     clearBotIdentityCache();
     clearLocalCache();

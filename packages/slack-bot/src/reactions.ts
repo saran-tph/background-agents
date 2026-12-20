@@ -1,41 +1,32 @@
-import { addReaction, removeReaction } from "@open-inspect/shared/slack";
-import { createLogger } from "./logger";
+import { addReaction, removeReaction, DEFAULT_STATUS_EMOJI } from "@open-inspect/shared/slack";
+import {
+  clearRequestStatus,
+  createStatusState,
+  setRequestStatus,
+  type StatusDeps,
+} from "./request-status";
 import type { Env } from "./types";
 
-const log = createLogger("reactions");
+const statusState = createStatusState();
 
-/** The reaction that acknowledges a request the bot is working on. */
-export const WORKING_REACTION = "eyes";
+function statusDeps(env: Env): StatusDeps {
+  return {
+    state: statusState,
+    add: (channel, ts, name) => addReaction(env.SLACK_BOT_TOKEN, channel, ts, name),
+    remove: (channel, ts, name) => removeReaction(env.SLACK_BOT_TOKEN, channel, ts, name),
+    wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  };
+}
 
 /** React to a request the bot took on. Returns whether the reaction is there. Never throws. */
 export async function addWorkingReaction(
   env: Env,
   channel: string,
   messageTs: string,
-  traceId?: string
+  _traceId?: string
 ): Promise<boolean> {
-  try {
-    const result = await addReaction(env.SLACK_BOT_TOKEN, channel, messageTs, WORKING_REACTION);
-    if (result.ok || result.error === "already_reacted") return true;
-    // A timed-out request may still have added it, so it is cleaned up like one that did.
-    if (result.error === "delivery_unknown") return true;
-    log.warn("slack.reaction.add", {
-      trace_id: traceId,
-      channel,
-      message_ts: messageTs,
-      reaction: WORKING_REACTION,
-      slack_error: result.error,
-    });
-  } catch (error) {
-    log.warn("slack.reaction.add", {
-      trace_id: traceId,
-      channel,
-      message_ts: messageTs,
-      reaction: WORKING_REACTION,
-      error: error instanceof Error ? error : new Error(String(error)),
-    });
-  }
-  return false;
+  await setRequestStatus(statusDeps(env), { channel, messageTs }, "received");
+  return statusState.applied.get(`${channel}:${messageTs}`) === DEFAULT_STATUS_EMOJI.received;
 }
 
 /** Take back the reaction from a request that never started a turn. Never throws. */
@@ -43,25 +34,14 @@ export async function removeWorkingReaction(
   env: Env,
   channel: string,
   messageTs: string,
-  traceId?: string
+  _traceId?: string
 ): Promise<void> {
-  try {
-    const result = await removeReaction(env.SLACK_BOT_TOKEN, channel, messageTs, WORKING_REACTION);
-    if (result.ok || result.error === "no_reaction") return;
-    log.warn("slack.reaction.remove", {
-      trace_id: traceId,
-      channel,
-      message_ts: messageTs,
-      reaction: WORKING_REACTION,
-      slack_error: result.error,
-    });
-  } catch (error) {
-    log.warn("slack.reaction.remove", {
-      trace_id: traceId,
-      channel,
-      message_ts: messageTs,
-      reaction: WORKING_REACTION,
-      error: error instanceof Error ? error : new Error(String(error)),
-    });
-  }
+  await clearRequestStatus(statusDeps(env), { channel, messageTs });
+}
+
+/** Forgets every applied status so tests that reuse message timestamps start clean. */
+export function resetWorkingStatusForTests(): void {
+  statusState.applied.clear();
+  statusState.desired.clear();
+  statusState.running.clear();
 }

@@ -7,7 +7,7 @@
  * path stays cheap.
  */
 
-import { addReaction, getChannelInfo, getPermalink } from "@open-inspect/shared/slack";
+import { getChannelInfo, getPermalink } from "@open-inspect/shared/slack";
 import {
   normalizeSlackEvent,
   type SlackAutomationEvent,
@@ -19,6 +19,7 @@ import { getWatchedChannels } from "./classifier/repos";
 import { getBotIdentity } from "./bot-identity";
 import { signedControlPlaneFetch } from "./internal-auth";
 import { createLogger } from "./logger";
+import { addWorkingReaction } from "./reactions";
 import { z } from "zod";
 
 const log = createLogger("channel-trigger");
@@ -161,15 +162,7 @@ async function forwardSlackEvent(
     // /callbacks/automation-complete for a new run, or /callbacks/complete for a
     // steered follow-up turn.
     if ((result.triggered ?? 0) >= 1 || (result.steered ?? 0) >= 1) {
-      const reaction = await addReaction(env.SLACK_BOT_TOKEN, event.channelId, event.ts, "eyes");
-      if (!reaction.ok && reaction.error !== "already_reacted") {
-        log.warn("slack_trigger.react", {
-          trace_id: traceId,
-          channel_id: event.channelId,
-          message_ts: event.ts,
-          slack_error: reaction.error,
-        });
-      }
+      await addWorkingReaction(env, event.channelId, event.ts, traceId);
     }
   } catch (e) {
     log.error("slack_trigger.forward", {
