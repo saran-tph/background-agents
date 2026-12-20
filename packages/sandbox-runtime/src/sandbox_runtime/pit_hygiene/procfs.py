@@ -85,7 +85,7 @@ def _ports(entry: Path, listening: dict[int, int]) -> frozenset[int]:
         return frozenset()
     for fd in fds:
         try:
-            target = os.readlink(fd)
+            target = str(fd.readlink())
         except OSError:
             continue
         if target.startswith("socket:["):

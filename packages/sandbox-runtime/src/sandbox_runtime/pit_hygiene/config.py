@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 DEV_SERVER_PATTERNS = (
     r"\bvite\b",
@@ -19,9 +22,26 @@ DEV_SERVER_PATTERNS = (
     r"\bvitest\b(?!.* run)",
     r"--watch\b",
 )
-BROWSER_PATTERNS = (r"chrome", r"chromium", r"headless_shell", r"firefox", r"playwright", r"agent-browser")
+BROWSER_PATTERNS = (
+    r"chrome",
+    r"chromium",
+    r"headless_shell",
+    r"firefox",
+    r"playwright",
+    r"agent-browser",
+)
 ALLOW_EXECUTABLES = (r"git(-.*)?", r"ssh", r"gh")
-ALLOW_COMMAND_PATTERNS = (r"mcp", r"oi_mcp_server", r"pit-run", r"pit_hygiene")
+ALLOW_COMMAND_PATTERNS = (
+    r"mcp",
+    r"oi_mcp_server",
+    r"pit-run",
+    r"pit_hygiene",
+    r"sandbox_runtime\.",
+    r"code-server",
+    r"\bttyd\b",
+    r"\b(Xvfb|x11vnc|websockify|fluxbox|openbox)\b",
+    r"\b(dockerd|containerd)\b",
+)
 
 
 @dataclass(frozen=True)

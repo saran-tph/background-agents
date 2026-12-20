@@ -13,7 +13,16 @@ def test_parse_stat_handles_spaces_and_parens_in_comm():
 
 
 def make(pid, ppid, **kw):
-    base = dict(pgid=pid, sid=pid, name="x", cmdline=("x",), started_at=0.0, cpu_seconds=0.0, rss_mib=1.0, listen_ports=frozenset())
+    base = {
+        "pgid": pid,
+        "sid": pid,
+        "name": "x",
+        "cmdline": ("x",),
+        "started_at": 0.0,
+        "cpu_seconds": 0.0,
+        "rss_mib": 1.0,
+        "listen_ports": frozenset(),
+    }
     base.update(kw)
     return Proc(pid=pid, ppid=ppid, **base)
 

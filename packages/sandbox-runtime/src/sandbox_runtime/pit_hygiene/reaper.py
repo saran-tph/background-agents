@@ -3,16 +3,19 @@ from __future__ import annotations
 import os
 import re
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
-from .audit import AuditLog
-from .config import HygieneConfig
 from .procfs import Proc, ProcSource, tree_descendants
 from .registry import Entry, Registry
 from .signals import terminate
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+    from .audit import AuditLog
+    from .config import HygieneConfig
 
 Mode = Literal["task_end", "tick"]
 REAPED = "PROCESS_REAPED"
@@ -42,7 +45,9 @@ class Kill:
     names: tuple[str, ...]
 
 
-def inactivity_reason(now: float, *, last_heartbeat: float, last_activity: float, cfg: HygieneConfig) -> str | None:
+def inactivity_reason(
+    now: float, *, last_heartbeat: float, last_activity: float, cfg: HygieneConfig
+) -> str | None:
     if now - last_heartbeat >= cfg.inactivity_timeout_seconds:
         return "no_heartbeat"
     if now - last_activity >= cfg.inactivity_timeout_seconds:
@@ -57,7 +62,9 @@ def _matches(patterns: tuple[str, ...], proc: Proc) -> bool:
 
 def _allowed(cfg: HygieneConfig, proc: Proc) -> bool:
     exe = proc.cmdline[0].rsplit("/", 1)[-1] if proc.cmdline else proc.name
-    return any(re.fullmatch(pat, exe) for pat in cfg.allow_executables) or _matches(cfg.allow_command_patterns, proc)
+    return any(re.fullmatch(pat, exe) for pat in cfg.allow_executables) or _matches(
+        cfg.allow_command_patterns, proc
+    )
 
 
 def _ancestors(table: dict[int, Proc], pid: int) -> list[int]:
@@ -87,7 +94,9 @@ def _oldest_first(groups: list[list[Proc]]) -> list[list[Proc]]:
     return sorted(groups, key=lambda g: min(m.started_at for m in g))
 
 
-def _tick(table: dict[int, Proc], zone: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mark) -> None:
+def _tick(
+    table: dict[int, Proc], zone: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mark
+) -> None:
     registered = {e.pid: e for e in ctx.registry}
     chosen: set[int] = set()
 
@@ -101,7 +110,10 @@ def _tick(table: dict[int, Proc], zone: dict[int, Proc], cfg: HygieneConfig, ctx
             if ctx.now - entry.started_at >= entry.max_lifetime_seconds:
                 pick(pid, f"lifetime_exceeded:{entry.name}", REAPED)
             continue
-        if _is_orphan(table, pid, ctx.harness_pid) and ctx.now - pr.started_at >= cfg.reap_grace_seconds:
+        if (
+            _is_orphan(table, pid, ctx.harness_pid)
+            and ctx.now - pr.started_at >= cfg.reap_grace_seconds
+        ):
             pick(pid, "orphan", REAPED)
 
     by_group: dict[int, list[Proc]] = {}
@@ -135,13 +147,17 @@ def _tick(table: dict[int, Proc], zone: dict[int, Proc], cfg: HygieneConfig, ctx
             pick(m.pid, "memory_budget", BUDGET)
 
     remaining = live_groups()
-    cpu_breach = ctx.cpu_rate_cores > cfg.agent_cpu_cores and ctx.cpu_over_seconds >= cfg.cpu_breach_seconds
+    cpu_breach = (
+        ctx.cpu_rate_cores > cfg.agent_cpu_cores and ctx.cpu_over_seconds >= cfg.cpu_breach_seconds
+    )
     if remaining and cpu_breach:
         for m in max(remaining, key=lambda g: sum(m.cpu_seconds for m in g)):
             pick(m.pid, "cpu_budget", BUDGET)
 
 
-def _task_end(table: dict[int, Proc], zone: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mark) -> None:
+def _task_end(
+    table: dict[int, Proc], zone: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mark
+) -> None:
     registered = {e.pid for e in ctx.registry}
     for pid, pr in zone.items():
         if (
@@ -195,8 +211,7 @@ class Reaper:
         config: HygieneConfig,
         audit: AuditLog,
         supervisor_pid: int,
-        bridge_pid: int,
-        harness_pid: int,
+        bridge_pid: Callable[[], int],
         service_pids: frozenset[int],
         baseline: frozenset[int],
         hygiene_dir: Path,
@@ -205,7 +220,8 @@ class Reaper:
         self.config = config
         self._source = source
         self._audit = audit
-        self._pids = (supervisor_pid, bridge_pid, harness_pid)
+        self._supervisor_pid = supervisor_pid
+        self._bridge_pid = bridge_pid
         self._service_pids = service_pids
         self.baseline = baseline
         self._registry = Registry(hygiene_dir)
@@ -230,11 +246,11 @@ class Reaper:
         table = self._source.snapshot()
         now = self._clock()
         rate, over = self._cpu(table, now)
-        supervisor, bridge, harness = self._pids
+        bridge = self._bridge_pid()
         ctx = Context(
-            supervisor_pid=supervisor,
+            supervisor_pid=self._supervisor_pid,
             bridge_pid=bridge,
-            harness_pid=harness,
+            harness_pid=bridge,
             service_pids=self._service_pids,
             baseline=self.baseline,
             registry=tuple(self._registry.entries()),
@@ -245,7 +261,9 @@ class Reaper:
         )
         records: list[dict[str, Any]] = []
         for kill in decide(table, self.config, ctx, mode):
-            steps = terminate(kill.pids, pgid=kill.pgid, term_grace_seconds=self.config.term_grace_seconds)
+            steps = terminate(
+                kill.pids, pgid=kill.pgid, term_grace_seconds=self.config.term_grace_seconds
+            )
             members = [table[p] for p in kill.pids if p in table]
             records.append(
                 self._audit.append(
@@ -257,7 +275,9 @@ class Reaper:
                         "names": list(kill.names),
                         "steps": steps,
                         "rss_mib": round(sum(m.rss_mib for m in members), 1),
-                        "lifetime_s": round(max((now - m.started_at for m in members), default=0.0), 1),
+                        "lifetime_s": round(
+                            max((now - m.started_at for m in members), default=0.0), 1
+                        ),
                     }
                 )
             )

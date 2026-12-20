@@ -113,3 +113,6 @@ class AgentBridgeProcess:
 
     def started(self) -> bool:
         return self._process is not None
+
+    def pid(self) -> int:
+        return self._process.pid if self._process and self._process.returncode is None else 0

@@ -20,6 +20,8 @@ from .constants import (
 from .docker_control import DockerControl
 from .harness.base import DETERMINISTIC_FAILURE_EXIT_CODE, HarnessId
 from .model_catalog import ensure_model_catalog
+from .pit_hygiene.runtime import HygieneRuntime
+from .pit_hygiene.runtime import build_runtime as build_hygiene_runtime
 from .repo_image_callback import RepoImageBuildCallback
 from .runtime_config import BootMode, RuntimeConfig
 
@@ -156,6 +158,8 @@ class SandboxSupervisor:
         # Set when bridge supervision itself failed. The boot then ends as a
         # failure rather than as a requested shutdown.
         self._bridge_watch_failure: BaseException | None = None
+        self._hygiene: HygieneRuntime | None = None
+        self._hygiene_task: asyncio.Task[None] | None = None
 
     async def _report_fatal_error(
         self, message: str, failure: BootPhaseError | None = None
@@ -770,6 +774,7 @@ class SandboxSupervisor:
             harness_ready = True
             if not early_connect:
                 await self.agent_bridge.start()
+            self._start_hygiene()
             self.log.info(
                 "sandbox.startup",
                 repo_owner=self.config.repo_owner,
@@ -850,6 +855,27 @@ class SandboxSupervisor:
             await self.shutdown()
         return True
 
+    def _start_hygiene(self) -> None:
+        if "PIT_HYGIENE" not in os.environ:
+            return
+        try:
+            self._hygiene = build_hygiene_runtime(
+                os.environ, self.log, bridge_pid=self.agent_bridge.pid
+            )
+        except Exception as error:
+            self.log.warn("hygiene.start_failed", exc=error)
+            return
+        self._hygiene_task = asyncio.create_task(self._hygiene.run(self.shutdown_event))
+
+    async def _stop_hygiene(self) -> None:
+        if self._hygiene_task is not None:
+            self._hygiene_task.cancel()
+            await asyncio.gather(self._hygiene_task, return_exceptions=True)
+            self._hygiene_task = None
+        if self._hygiene is not None:
+            await self._hygiene.final_sweep()
+            self._hygiene = None
+
     def request_shutdown(self, sig: signal.Signals) -> None:
         self.log.info("supervisor.signal", signal_name=sig.name)
         self.shutdown_event.set()
@@ -862,6 +888,7 @@ class SandboxSupervisor:
             self._desktop_restart_task.cancel()
             await asyncio.gather(self._desktop_restart_task, return_exceptions=True)
         self._desktop_restart_task = None
+        await self._stop_hygiene()
         await self.agent_bridge.stop()
         await self.web_terminal.stop()
         await self.code_server.stop()

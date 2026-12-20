@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import contextlib
 import os
 import signal
 import time
-from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
 
 
 def _send(pids: Iterable[int], pgid: int | None, sig: int) -> None:
@@ -14,10 +18,8 @@ def _send(pids: Iterable[int], pgid: int | None, sig: int) -> None:
     except (ProcessLookupError, PermissionError):
         return
     for pid in pids:
-        try:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.kill(pid, sig)
-        except (ProcessLookupError, PermissionError):
-            pass
 
 
 def _alive(pid: int) -> bool:

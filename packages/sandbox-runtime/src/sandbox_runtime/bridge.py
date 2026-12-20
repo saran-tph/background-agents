@@ -67,6 +67,7 @@ from .harness import (
     parse_harness_id,
 )
 from .log_config import configure_logging, get_logger
+from .pit_hygiene.runtime import ActivityFile, AuditForwarder, hygiene_dir
 from .prompt_budgets import resolve_prompt_limits
 from .push_operation import PushOperation, PushRejected, PushRequest
 from .reconnect_backoff import HEARTBEAT_INTERVAL_SECONDS, ReconnectBackoff
@@ -156,6 +157,8 @@ class AgentBridge:
         self.control_plane_url = control_plane_url
         self.auth_token = auth_token
         self.opencode_port = opencode_port
+        self._hygiene_activity = ActivityFile(hygiene_dir(os.environ))
+        self._hygiene_audit = AuditForwarder(hygiene_dir(os.environ))
 
         # Logger
         self.log = get_logger(
@@ -618,6 +621,8 @@ class AgentBridge:
                 send_started = time.monotonic()
                 delivered = await self._send_event(self._heartbeat_event())
                 send_duration_seconds = time.monotonic() - send_started
+                for hygiene_event in self._hygiene_audit.pending_events():
+                    await self._send_event(hygiene_event)
                 if send_duration_seconds >= HEARTBEAT_SEND_WARNING_SECONDS:
                     self.log.warn(
                         "bridge.heartbeat_send_slow",
@@ -674,6 +679,10 @@ class AgentBridge:
 
         Returns whether it reached an open connection (see the forwarder).
         """
+        try:
+            self._hygiene_activity.observe(event)
+        except OSError as error:
+            self.log.warn("hygiene.activity_write_failed", exc=error)
         return await self.event_forwarder.send(event)
 
     async def _handle_command(self, cmd: dict[str, Any]) -> asyncio.Task[None] | None:

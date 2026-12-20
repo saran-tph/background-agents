@@ -43,7 +43,7 @@ def start(
         pgid=os.getpgid(proc.pid),
         started_at=time.time(),
         max_lifetime_seconds=seconds,
-        command=os.path.basename(command[0]),
+        command=Path(command[0]).name,
     )
     Registry(hygiene_dir).add(entry)
     return entry
@@ -84,7 +84,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if found else 1
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command or not args.name:
-        print("usage: pit-run --name NAME [--port N] [--max-minutes N] -- COMMAND ...", file=sys.stderr)
+        print(
+            "usage: pit-run --name NAME [--port N] [--max-minutes N] -- COMMAND ...",
+            file=sys.stderr,
+        )
         return 2
     entry = start(
         command,

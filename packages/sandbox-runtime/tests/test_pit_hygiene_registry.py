@@ -9,7 +9,17 @@ from sandbox_runtime.pit_hygiene.run_cli import main, start, stop_by_name
 
 def test_registry_roundtrip_and_expiry(tmp_path):
     reg = Registry(tmp_path)
-    reg.add(Entry(name="web", port=5173, pid=10, pgid=10, started_at=1000.0, max_lifetime_seconds=900, command="vite"))
+    reg.add(
+        Entry(
+            name="web",
+            port=5173,
+            pid=10,
+            pgid=10,
+            started_at=1000.0,
+            max_lifetime_seconds=900,
+            command="vite",
+        )
+    )
     assert [e.name for e in reg.entries()] == ["web"]
     assert reg.expired(now=1899.0) == []
     assert [e.name for e in reg.expired(now=1900.0)] == ["web"]
@@ -19,13 +29,29 @@ def test_registry_roundtrip_and_expiry(tmp_path):
 
 def test_registry_rejects_duplicate_name(tmp_path):
     reg = Registry(tmp_path)
-    reg.add(Entry(name="web", port=1, pid=1, pgid=1, started_at=0.0, max_lifetime_seconds=60, command="x"))
+    reg.add(
+        Entry(
+            name="web", port=1, pid=1, pgid=1, started_at=0.0, max_lifetime_seconds=60, command="x"
+        )
+    )
     with pytest.raises(ValueError):
-        reg.add(Entry(name="web", port=2, pid=2, pgid=2, started_at=0.0, max_lifetime_seconds=60, command="y"))
+        reg.add(
+            Entry(
+                name="web",
+                port=2,
+                pid=2,
+                pgid=2,
+                started_at=0.0,
+                max_lifetime_seconds=60,
+                command="y",
+            )
+        )
 
 
 def test_start_detaches_registers_and_stop_kills(tmp_path):
-    entry = start(["sleep", "300"], name="sl", port=None, max_minutes=1, hygiene_dir=tmp_path, cap_seconds=900)
+    entry = start(
+        ["sleep", "300"], name="sl", port=None, max_minutes=1, hygiene_dir=tmp_path, cap_seconds=900
+    )
     assert os.getpgid(entry.pid) == entry.pgid != os.getpgrp()
     assert entry.max_lifetime_seconds == 60
     assert Registry(tmp_path).entries()[0].pid == entry.pid
@@ -36,7 +62,9 @@ def test_start_detaches_registers_and_stop_kills(tmp_path):
 
 
 def test_max_minutes_is_clamped_to_the_cap(tmp_path):
-    entry = start(["true"], name="t", port=None, max_minutes=999, hygiene_dir=tmp_path, cap_seconds=900)
+    entry = start(
+        ["true"], name="t", port=None, max_minutes=999, hygiene_dir=tmp_path, cap_seconds=900
+    )
     os.waitpid(entry.pid, 0)
     assert entry.max_lifetime_seconds == 900
 

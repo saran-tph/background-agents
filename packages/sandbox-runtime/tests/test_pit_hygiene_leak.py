@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 import signal
@@ -39,10 +40,8 @@ def alive(pid: int) -> bool:
 
 def cleanup(procs):
     for p in procs:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(p.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         p.wait()
 
 
@@ -53,8 +52,7 @@ def make_reaper(tmp_path, source, baseline, **cfg):
         config=HygieneConfig(reap_grace_seconds=10, term_grace_seconds=2, **cfg),
         audit=AuditLog(tmp_path, sandbox_id="t"),
         supervisor_pid=me,
-        bridge_pid=me,
-        harness_pid=me,
+        bridge_pid=lambda: me,
         service_pids=frozenset(),
         baseline=baseline,
         hygiene_dir=tmp_path,
@@ -126,7 +124,12 @@ def test_task_end_sweep_kills_leaked_servers_and_spares_protected(tmp_path):
 @linux_only
 def test_an_orphan_started_after_the_baseline_is_killed(tmp_path):
     baseline = frozenset(ProcfsSource().snapshot())
-    out = subprocess.run(["sh", "-c", "setsid sleep 300 >/dev/null 2>&1 & echo $!"], capture_output=True, text=True, check=True)
+    out = subprocess.run(
+        ["sh", "-c", "setsid sleep 300 >/dev/null 2>&1 & echo $!"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
     orphan = int(out.stdout.strip())
     time.sleep(0.3)
     reaper = make_reaper(tmp_path, ProcfsSource(), baseline)
@@ -135,7 +138,5 @@ def test_an_orphan_started_after_the_baseline_is_killed(tmp_path):
         time.sleep(0.5)
         assert not alive(orphan)
     finally:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.kill(orphan, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
