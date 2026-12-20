@@ -4,10 +4,11 @@ import { DEFAULT_HARNESS } from "@open-inspect/shared/harnesses";
 import type { Env } from "./types";
 import { getAuthoritativeSlackSettings, getSlackSettings } from "./slack-settings";
 
-function makeEnv(fetch: ReturnType<typeof vi.fn>): Env {
+function makeEnv(fetch: ReturnType<typeof vi.fn>, extra: Partial<Env> = {}): Env {
   return {
     SERVICE_AUTH_SECRET: "test-secret",
     CONTROL_PLANE: { fetch },
+    ...extra,
   } as unknown as Env;
 }
 
@@ -52,6 +53,29 @@ describe("getSlackSettings", () => {
     const fetch = vi.fn().mockResolvedValue(settingsResponse({}));
 
     const config = await getSlackSettings(makeEnv(fetch));
+    expect(config.harness).toBe("opencode");
+  });
+
+  it("defaults to the claude harness when PIT_POLICY is set and no harness is saved", async () => {
+    const fetch = vi.fn().mockResolvedValue(settingsResponse({ model: TEST_MODELS.default }));
+
+    const config = await getSlackSettings(makeEnv(fetch, { PIT_POLICY: "{}" }));
+    expect(config.harness).toBe("claude");
+    expect(config.defaultModel).toBe(TEST_MODELS.default);
+  });
+
+  it("defaults to the claude harness when PIT_POLICY is set and nothing is saved", async () => {
+    const fetch = vi.fn().mockResolvedValue(Response.json({ settings: null }));
+
+    await expect(
+      getAuthoritativeSlackSettings(makeEnv(fetch, { PIT_POLICY: "{}" }))
+    ).resolves.toEqual({ harness: "claude" });
+  });
+
+  it("keeps a harness saved in the workspace settings when PIT_POLICY is set", async () => {
+    const fetch = vi.fn().mockResolvedValue(settingsResponse({ harness: "opencode" }));
+
+    const config = await getSlackSettings(makeEnv(fetch, { PIT_POLICY: "{}" }));
     expect(config.harness).toBe("opencode");
   });
 

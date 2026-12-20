@@ -33,6 +33,7 @@ export interface Env {
   DEFAULT_MODEL: string;
   APP_NAME?: string;
   PIT_TICKET_PATTERNS?: string;
+  PIT_POLICY?: string;
 
   // Secrets
   SLACK_BOT_TOKEN: string;

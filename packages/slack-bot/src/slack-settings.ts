@@ -13,7 +13,7 @@ const slackSettingsResponseSchema = z.object({
     .object({
       defaults: z
         .object({
-          harness: harnessIdSchema.default(DEFAULT_HARNESS),
+          harness: harnessIdSchema.optional(),
           model: z.string().optional(),
           sessionInstructions: z.string().optional(),
         })
@@ -29,12 +29,17 @@ export interface SlackSettings {
   sessionInstructions?: string;
 }
 
-// Shared by absent settings and App Home's display fallback.
-const DEFAULT_SLACK_SETTINGS: SlackSettings = Object.freeze({ harness: DEFAULT_HARNESS });
+function slackDefaultHarness(env: Pick<Env, "PIT_POLICY">): HarnessId {
+  return env.PIT_POLICY?.trim() ? "claude" : DEFAULT_HARNESS;
+}
 
 /** Fetch and normalize workspace Slack settings without blocking callers on failure. */
 export async function getSlackSettings(env: Env, traceId?: string): Promise<SlackSettings> {
-  return (await getAuthoritativeSlackSettings(env, traceId)) ?? DEFAULT_SLACK_SETTINGS;
+  return (
+    (await getAuthoritativeSlackSettings(env, traceId)) ?? {
+      harness: slackDefaultHarness(env),
+    }
+  );
 }
 
 /** Return null on failure, distinct from successfully reading absent settings. */
@@ -62,10 +67,10 @@ export async function getAuthoritativeSlackSettings(
       return null;
     }
     const defaults = parsed.data.settings?.defaults;
-    if (!defaults) return DEFAULT_SLACK_SETTINGS;
+    if (!defaults) return { harness: slackDefaultHarness(env) };
     const { harness, model, sessionInstructions: instructions } = defaults;
     return {
-      harness,
+      harness: harness ?? slackDefaultHarness(env),
       defaultModel: model && isValidModel(model) ? model : undefined,
       sessionInstructions: instructions?.trim() ? instructions : undefined,
     };
