@@ -303,6 +303,28 @@ export interface GetPullRequestConfig {
  * flows into the D1 record and DO artifact without a mapping layer;
  * lifecycleState/isDraft structurally satisfy PullRequestStatus.
  */
+export interface FindOpenPullRequestConfig {
+  owner: string;
+  name: string;
+  headBranch: string;
+  baseBranch: string;
+}
+
+export type PullRequestMergeMethod = "merge" | "squash" | "rebase";
+
+export interface MergePullRequestConfig extends GetPullRequestConfig {
+  method: PullRequestMergeMethod;
+  headSha?: string;
+}
+
+export interface PullRequestCommentConfig extends GetPullRequestConfig {
+  body: string;
+}
+
+export type PullRequestMergeState = PullRequestSnapshot & {
+  mergeableState: string | null;
+};
+
 export interface PullRequestSnapshot {
   number: number;
   /** Web URL of the pull request */
@@ -527,6 +549,33 @@ export interface SourceControlProvider {
    */
   getPullRequest(
     config: GetPullRequestConfig,
+    scope: CredentialScope
+  ): Promise<PullRequestSnapshot>;
+
+  findOpenPullRequest(
+    config: FindOpenPullRequestConfig,
+    scope: CredentialScope
+  ): Promise<PullRequestSnapshot | null>;
+
+  listPullRequestCommentBodies(
+    config: GetPullRequestConfig,
+    scope: CredentialScope
+  ): Promise<string[]>;
+
+  getPullRequestMergeState(
+    config: GetPullRequestConfig,
+    scope: CredentialScope
+  ): Promise<PullRequestMergeState>;
+
+  commentOnPullRequest(config: PullRequestCommentConfig, scope: CredentialScope): Promise<void>;
+
+  closePullRequest(
+    config: GetPullRequestConfig,
+    scope: CredentialScope
+  ): Promise<PullRequestSnapshot>;
+
+  mergePullRequest(
+    config: MergePullRequestConfig,
     scope: CredentialScope
   ): Promise<PullRequestSnapshot>;
 

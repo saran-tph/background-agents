@@ -58,8 +58,17 @@ function notUsedHere(member: string): never {
  * A double cast would let this stub silently drop them.
  */
 function stubSourceControlProvider(): SourceControlProvider {
+  const unused = (): never => {
+    throw new Error("not used in this test");
+  };
   return {
     name: "github",
+    findOpenPullRequest: unused,
+    listPullRequestCommentBodies: unused,
+    getPullRequestMergeState: unused,
+    commentOnPullRequest: unused,
+    closePullRequest: unused,
+    mergePullRequest: unused,
     generatePushAuth: async () => ({ authType: "app", token: "push-token" as const }),
     getRepository: async () => ({
       owner: PUSH_REPO.repoOwner,

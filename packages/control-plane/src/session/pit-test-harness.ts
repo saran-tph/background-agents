@@ -2,7 +2,7 @@ import { TEST_MODELS } from "@open-inspect/shared/models";
 import { vi } from "vitest";
 import type { Logger } from "../logger";
 import type { PitPolicy } from "../pit/policy";
-import type { SourceControlProvider } from "../source-control";
+import type { PullRequestSnapshot, SourceControlProvider } from "../source-control";
 import type { ArtifactRepository, CreateArtifactData } from "./artifact-repository";
 import {
   PullRequestCreationClaims,
@@ -13,7 +13,9 @@ import {
 import { buildSessionRepositories } from "./repository-target";
 import type { ArtifactRow, SessionRepositoryRow, SessionRow } from "./types";
 
-export function createPitInput(overrides: Partial<CreatePullRequestInput> = {}): CreatePullRequestInput {
+export function createPitInput(
+  overrides: Partial<CreatePullRequestInput> = {}
+): CreatePullRequestInput {
   return {
     title: "Test PR",
     body: "Body text",
@@ -26,7 +28,44 @@ export function createPitInput(overrides: Partial<CreatePullRequestInput> = {}):
   };
 }
 
-export function createPitHarness(pitPolicy: PitPolicy | null, sessionBase = "main") {
+export interface PitHarnessOptions {
+  remoteBranches?: string[];
+  openPr?: PullRequestSnapshot | null;
+  prLifecycle?: PullRequestSnapshot["lifecycleState"];
+  mergeableState?: string | null;
+}
+
+function snapshotFor(
+  number: number,
+  lifecycleState: PullRequestSnapshot["lifecycleState"]
+): PullRequestSnapshot {
+  return {
+    number,
+    url: `https://github.com/acme/web/pull/${number}`,
+    lifecycleState,
+    isDraft: false,
+    headBranch: "feature/pilot",
+    baseBranch: "develop",
+    repoOwner: "acme",
+    repoName: "web",
+  };
+}
+
+export function createPitHarness(
+  pitPolicy: PitPolicy | null,
+  sessionBase = "main",
+  options: PitHarnessOptions = {}
+) {
+  const remote = new Set(
+    options.remoteBranches ?? [
+      "main",
+      "develop",
+      "feature/base",
+      "feature/pilot",
+      "release-1.0",
+      sessionBase,
+    ]
+  );
   const session: SessionRow = {
     id: "session-1",
     session_name: "session-name-1",
@@ -91,6 +130,23 @@ export function createPitHarness(pitPolicy: PitPolicy | null, sessionBase = "mai
       repoName: config.name,
       force: config.force ?? false,
     })),
+    getBranchHead: vi.fn(async (config: { branch: string }) =>
+      remote.has(config.branch) ? `sha-${config.branch}` : null
+    ),
+    findOpenPullRequest: vi.fn(async () => options.openPr ?? null),
+    getPullRequest: vi.fn(async (config: { owner: string; name: string; number: number }) =>
+      snapshotFor(config.number, options.prLifecycle ?? "open")
+    ),
+    getPullRequestMergeState: vi.fn(async () => ({
+      mergeableState: options.mergeableState === undefined ? "clean" : options.mergeableState,
+    })),
+    commentOnPullRequest: vi.fn(async () => undefined),
+    closePullRequest: vi.fn(async (config: { number: number }) =>
+      snapshotFor(config.number, "closed")
+    ),
+    mergePullRequest: vi.fn(async (config: { number: number }) =>
+      snapshotFor(config.number, "merged")
+    ),
     createPullRequest: vi.fn<SourceControlProvider["createPullRequest"]>(async (_auth, config) => ({
       id: 42,
       webUrl: `https://github.com/${config.repository.fullName}/pull/42`,
@@ -132,7 +188,9 @@ export function createPitHarness(pitPolicy: PitPolicy | null, sessionBase = "mai
         session.branch_name = branchName;
       },
       updateSessionRepositoryBranch: (repoOwner, repoName, branchName) => {
-        const row = repositoryRows.find((r) => r.repo_owner === repoOwner && r.repo_name === repoName);
+        const row = repositoryRows.find(
+          (r) => r.repo_owner === repoOwner && r.repo_name === repoName
+        );
         if (row) row.branch_name = branchName;
       },
     },
@@ -143,7 +201,9 @@ export function createPitHarness(pitPolicy: PitPolicy | null, sessionBase = "mai
     resolveScmSettings: async () => ({}),
     log,
     generateId: () => `id-${++idCounter}`,
-    pushBranchToRemote: vi.fn<PullRequestServiceDeps["pushBranchToRemote"]>(async () => ({ success: true })),
+    pushBranchToRemote: vi.fn<PullRequestServiceDeps["pushBranchToRemote"]>(async () => ({
+      success: true,
+    })),
     messenger: { broadcast: vi.fn(), sendToSandbox: async () => {} },
     appName: "Open-Inspect",
     sessionPullRequests: { upsert: vi.fn(async () => ({ applied: true })) },

@@ -288,6 +288,7 @@ export async function handleTargetSelection(
     channel,
     threadTs: threadKey,
     messageText,
+    authorText: message,
     actor,
     messageTs: sourceMessageTs ?? messageTs,
     reactionMessageTs: reacted ? sourceMessageTs : undefined,

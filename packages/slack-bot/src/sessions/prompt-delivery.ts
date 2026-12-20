@@ -19,6 +19,7 @@ export interface DeliverPromptOptions {
   sessionId: string;
   /** Full prompt body, already including any channel/thread context. */
   content: string;
+  authorText?: string;
   authorId: string;
   /** Downloaded images from {@link prepareImageAttachments}. */
   attachments: PreparedImageAttachments;
@@ -61,6 +62,7 @@ export async function deliverPrompt(
   const {
     sessionId,
     content,
+    authorText,
     authorId,
     attachments,
     imageOnly,
@@ -96,6 +98,7 @@ export async function deliverPrompt(
     sessionId,
     channel,
     content,
+    authorText,
     authorId,
     model,
     reasoningEffort,

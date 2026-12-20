@@ -567,7 +567,8 @@ class OpenInspectTools:
             # The bridge runs from the workspace root, one level above the
             # checkout; the branch must be read from the repository itself.
             repo_path = repositories[0].path
-        head_branch = _current_branch(repo_path)
+        existing_head = str(args.get("headBranch") or "").strip() or None
+        head_branch = None if existing_head is not None else _current_branch(repo_path)
         # Absent optionals stay absent: the route accepts an omitted field but
         # rejects JSON null, and ``draft`` omitted means "the repository's default".
         payload: dict[str, Any] = {
@@ -578,6 +579,7 @@ class OpenInspectTools:
         for key, value in (
             ("baseBranch", args.get("baseBranch")),
             ("headBranch", head_branch),
+            ("existingHeadBranch", existing_head),
             ("repoOwner", repo_owner),
             ("repoName", repo_name),
             ("draft", args.get("draft")),
@@ -610,6 +612,46 @@ class OpenInspectTools:
         if result.get("status") == "manual" and result.get("createPrUrl"):
             return text_result(_manual_pull_request(str(result["createPrUrl"])))
         return text_result(_pull_request_success(result))
+
+    async def close_pull_request(self, args: Mapping[str, Any]) -> ToolResult:
+        pr = str(args.get("pr") or "").strip()
+        if not pr:
+            return error_result(
+                _pull_request_failure(
+                    "Failed to close pull request: pr is required (a PR number or a GitHub PR URL)."
+                )
+            )
+        payload: dict[str, Any] = {"pr": pr}
+        if args.get("comment") is not None:
+            payload["comment"] = str(args["comment"])
+        return await self._pull_request_action("/pr/close", payload, "close")
+
+    async def merge_pull_request(self, args: Mapping[str, Any]) -> ToolResult:
+        pr = str(args.get("pr") or "").strip()
+        if not pr:
+            return error_result(
+                _pull_request_failure(
+                    "Failed to merge pull request: pr is required (a PR number or a GitHub PR URL)."
+                )
+            )
+        payload: dict[str, Any] = {"pr": pr}
+        if args.get("method") is not None:
+            payload["method"] = str(args["method"])
+        return await self._pull_request_action("/pr/merge", payload, "merge")
+
+    async def _pull_request_action(
+        self, path: str, payload: dict[str, Any], verb: str
+    ) -> ToolResult:
+        try:
+            response = await self.client.request(
+                "POST", path, json_body=payload, timeout_seconds=PULL_REQUEST_TIMEOUT_SECONDS
+            )
+        except httpx.HTTPError as error:
+            return error_result(_pull_request_failure(f"Failed to {verb} pull request: {error}"))
+        if response.status_code >= 400:
+            message = error_text(response)
+            return error_result(_pull_request_failure(f"Failed to {verb} pull request: {message}"))
+        return text_result(json.dumps(response.json()))
 
     # --- slack ------------------------------------------------------------
 
@@ -861,6 +903,10 @@ def build_tools(client: ControlPlaneToolClient) -> list[ToolDefinition]:
                             "type": "string",
                             "description": "Target branch to merge into. Defaults to the session's base branch. For a stacked pull request, pass the head branch of the pull request you are stacking on.",
                         },
+                        "headBranch": {
+                            "type": "string",
+                            "description": "An existing branch on the remote to open the pull request from, with no push. Omit it to open the checkout's pit/ branch, which this tool pushes.",
+                        },
                         "repo": {
                             "type": "string",
                             "description": 'Target repository as "owner/name". Required when the session spans multiple repositories; may be omitted for single-repository sessions.',
@@ -873,6 +919,57 @@ def build_tools(client: ControlPlaneToolClient) -> list[ToolDefinition]:
                     "required": ["title", "body"],
                 },
                 handlers.create_pull_request,
+            )
+        )
+    if config.has_repository:
+        tools.append(
+            ToolDefinition(
+                "close-pull-request",
+                "Close a pull request. Use it when the user asks you to close a PR, on any base or head. "
+                "It works only when the user's latest message names the PR, by number or GitHub URL, and "
+                "the PR belongs to this session's repositories. Pass comment only with the user's exact "
+                "words from that message: it is posted first, with a 'Closed by Pit on behalf of' footer, "
+                "and then the PR is closed. Closing a PR that is already closed succeeds.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "pr": {
+                            "type": "string",
+                            "description": "The pull request: its number (for example 42) or its full GitHub URL. The user's latest message must name it.",
+                        },
+                        "comment": {
+                            "type": "string",
+                            "description": "Optional comment to post before closing. Must be the user's words from their latest message.",
+                        },
+                    },
+                    "required": ["pr"],
+                },
+                handlers.close_pull_request,
+            )
+        )
+        tools.append(
+            ToolDefinition(
+                "merge-pull-request",
+                "Merge a pull request. Use it only when the user's latest message asks to merge and names "
+                "the PR, or this session opened the PR and the message asks to merge. It is refused when "
+                "the base is flagged (main, master, pre-production, production, develop, stage, staging): "
+                "a human must merge those. It is also refused while required checks are not green.",
+                {
+                    "type": "object",
+                    "properties": {
+                        "pr": {
+                            "type": "string",
+                            "description": "The pull request: its number (for example 42) or its full GitHub URL.",
+                        },
+                        "method": {
+                            "type": "string",
+                            "enum": ["merge", "squash", "rebase"],
+                            "description": "Merge method. Defaults to squash.",
+                        },
+                    },
+                    "required": ["pr"],
+                },
+                handlers.merge_pull_request,
             )
         )
     if config.slack_notify_enabled:

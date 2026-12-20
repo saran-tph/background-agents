@@ -151,6 +151,10 @@ import { IdleSessionReconciler } from "./idle-session-reconciler";
 import { parseStopAudit, stopAuditEvent } from "./stop-audit";
 import { SessionBudgetHandler } from "./http/handlers/session-budget.handler";
 import { PullRequestHandler } from "./http/handlers/pull-request.handler";
+import { PullRequestActionHandler } from "./http/handlers/pull-request-action.handler";
+import { PullRequestActionService, readPinnedTurn } from "./pull-request-actions";
+import { parsePitOwners } from "../pit/roles";
+import { parsePullRequestArtifactMetadata } from "./pull-request-snapshot";
 import { ParticipantsHandler } from "./http/handlers/participants.handler";
 import { MessageService } from "./services/message.service";
 import { createAlarmHandler } from "./alarm/handler";
@@ -917,6 +921,63 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     () => schedulePullRequestRefresh("manual")
   );
 
+  const pullRequestActionHandler = new PullRequestActionHandler(async (requestLog) => {
+    const pitRefusal = pitPolicyRefusal(env);
+    if (pitRefusal) return { status: 503, error: pitRefusal };
+    if (await new SessionIndexStore(db).isGitHubReview(getPublicSessionId())) {
+      return { status: 403, error: "Review sessions cannot change pull requests" };
+    }
+    const session = sessionCoreRepository.getSession();
+    if (!session) return { status: 404, error: "Session not found" };
+    const turn = readPinnedTurn(messageRepository);
+    const author = turn ? participantRepository.getParticipantById(turn.authorId) : null;
+    return new PullRequestActionService({
+      sessionId: session.session_name || session.id,
+      sourceControlProvider: sourceControlProvider(),
+      resolveCredentialScope,
+      getSessionRepositories: () =>
+        sessionCoreRepository
+          .getSessionRepositories()
+          .map((entry) => ({ repoOwner: entry.repoOwner, repoName: entry.repoName })),
+      turn,
+      requesterLabel: author ? (author.scm_name ?? author.auth_name ?? author.user_id) : null,
+      openedByThisSession: () =>
+        artifactRepository
+          .listArtifacts()
+          .filter((artifact) => artifact.type === "pr")
+          .flatMap((artifact) => {
+            const metadata = parsePullRequestArtifactMetadata(artifact.metadata);
+            if (typeof metadata.number !== "number") return [];
+            return [
+              {
+                repoOwner:
+                  typeof metadata.repoOwner === "string"
+                    ? metadata.repoOwner
+                    : (session.repo_owner ?? ""),
+                repoName:
+                  typeof metadata.repoName === "string"
+                    ? metadata.repoName
+                    : (session.repo_name ?? ""),
+                number: metadata.number,
+              },
+            ];
+          }),
+      pitPolicy: parsePitPolicy(env.PIT_POLICY),
+      outboundSecrets: await sessionOutboundSecrets(),
+      owners: parsePitOwners(env.PIT_OWNER_SLACK_IDS),
+      mergeEnabled: env.PIT_MERGE_ENABLED === "true",
+      log: requestLog,
+      recordEvent: (type, data) =>
+        eventRepository.createEvent({
+          id: generateId(),
+          type,
+          data: JSON.stringify(data),
+          messageId: null,
+          createdAt: Date.now(),
+        }),
+    });
+  });
+
   const participantsHandler = new ParticipantsHandler(participantRepository);
 
   // Tier 9 — the read models, connection admission, and the server stack.
@@ -1044,6 +1105,8 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     pullRequestArtifactSnapshot: (request, url) =>
       pullRequestHandler.pullRequestArtifactSnapshot(request, url),
     pullRequestsRefresh: () => pullRequestHandler.refreshPullRequests(),
+    closePr: (request, _url, requestLog) => pullRequestActionHandler.closePr(request, requestLog),
+    mergePr: (request, _url, requestLog) => pullRequestActionHandler.mergePr(request, requestLog),
     wsToken: (request, _url, requestLog) => wsTokenHandler.generateWsToken(request, requestLog),
     updateTitle: (request) => sessionLifecycleHandler.updateTitle(request),
     budget: (request) => sessionBudgetHandler.update(request),

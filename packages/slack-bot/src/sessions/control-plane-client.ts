@@ -257,6 +257,7 @@ export interface SendPromptOptions {
   sessionId: string;
   channel: string;
   content: string;
+  authorText?: string;
   authorId: string;
   model?: string;
   reasoningEffort?: string;
@@ -273,6 +274,7 @@ export async function sendPrompt(
     sessionId,
     channel,
     content,
+    authorText,
     authorId,
     model,
     reasoningEffort,
@@ -287,6 +289,7 @@ export async function sendPrompt(
     url.searchParams.set("channel", `slack:${channel}`);
     const body = JSON.stringify({
       content,
+      ...(authorText !== undefined ? { authorText } : {}),
       source: "slack",
       model,
       reasoningEffort,

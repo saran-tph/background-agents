@@ -24,6 +24,7 @@ export const enqueuePromptRequestSchema = z
     reasoningEffort: z.string().optional(),
     attachments: sessionAttachmentReferencesSchema.optional(),
     callbackContext: z.record(z.string(), z.unknown()).optional(),
+    authorText: z.string().max(20_000).optional(),
     clientRequestId: clientRequestIdSchema.optional(),
     // Authoritative SCM snapshot resolved by the router at prompt time.
     // Explicit null fields clear stored attribution; absence leaves it unchanged.

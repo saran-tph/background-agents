@@ -24,6 +24,7 @@ export interface EnqueuePromptCoreData {
   reasoningEffort?: string;
   attachments?: SessionAttachmentReference[];
   callbackContext?: Record<string, unknown>;
+  authorText?: string;
   clientRequestId?: string;
   /** Stored on the participant only when the prompt is admitted, not for a retry. */
   canonicalUserId?: EnqueuePromptRequest["canonicalUserId"];

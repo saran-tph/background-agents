@@ -130,6 +130,7 @@ export interface StartSessionOptions {
   channel: string;
   threadTs: string;
   messageText: string;
+  authorText: string;
   actor: SlackActorIdentity;
   /**
    * Slack ts of the triggering message. Persisted on the thread mapping so
@@ -183,6 +184,7 @@ export async function startSessionAndSendPrompt(
     channel,
     threadTs,
     messageText,
+    authorText,
     actor,
     messageTs,
     reactionMessageTs,
@@ -504,6 +506,7 @@ export async function startSessionAndSendPrompt(
   const delivery = await deliverPrompt(env, {
     sessionId: session.sessionId,
     content,
+    authorText,
     authorId: `slack:${actor.userId}`,
     attachments: preparedImages,
     imageOnly: Boolean(imageOnly),

@@ -20,6 +20,10 @@ import type {
   CreatePullRequestConfig,
   CreatePullRequestResult,
   GetPullRequestConfig,
+  FindOpenPullRequestConfig,
+  MergePullRequestConfig,
+  PullRequestCommentConfig,
+  PullRequestMergeState,
   PullRequestSnapshot,
   BuildManualPullRequestUrlConfig,
   BuildGitPushSpecConfig,
@@ -267,6 +271,33 @@ function parseProviderTimestamp(value: string | null | undefined): number | unde
 /**
  * GitHub implementation of SourceControlProvider.
  */
+function toPullRequestSnapshot(
+  data: z.infer<typeof githubPullResponseSchema>,
+  config: { owner: string; name: string; repositoryExternalId?: string }
+): PullRequestSnapshot {
+  const status = deriveGitHubPullRequestStatus(data);
+  const repositoryExternalId = data.base.repo?.id;
+  return {
+    number: data.number,
+    url: data.html_url,
+    lifecycleState: status.lifecycleState,
+    isDraft: status.isDraft,
+    headBranch: data.head.ref,
+    baseBranch: data.base.ref,
+    headSha: data.head.sha,
+    repoOwner: data.base.repo?.owner?.login ?? config.owner,
+    repoName: data.base.repo?.name ?? config.name,
+    repositoryExternalId:
+      repositoryExternalId !== undefined
+        ? String(repositoryExternalId)
+        : config.repositoryExternalId,
+    providerCreatedAt: parseProviderTimestamp(data.created_at),
+    providerUpdatedAt: parseProviderTimestamp(data.updated_at),
+    mergedAt: parseProviderTimestamp(data.merged_at),
+    closedAt: parseProviderTimestamp(data.closed_at),
+  };
+}
+
 export class GitHubSourceControlProvider implements SourceControlProvider {
   readonly name = "github";
 
@@ -596,29 +627,107 @@ export class GitHubSourceControlProvider implements SourceControlProvider {
       githubPullResponseSchema,
       "Failed to get pull request"
     );
-    const status = deriveGitHubPullRequestStatus(data);
-    const repositoryExternalId = data.base.repo?.id;
+    return toPullRequestSnapshot(data, config);
+  }
 
-    return {
-      number: data.number,
-      url: data.html_url,
-      lifecycleState: status.lifecycleState,
-      isDraft: status.isDraft,
-      headBranch: data.head.ref,
-      baseBranch: data.base.ref,
-      headSha: data.head.sha,
-      // The response's base repo is authoritative for the current location.
-      repoOwner: data.base.repo?.owner?.login ?? config.owner,
-      repoName: data.base.repo?.name ?? config.name,
-      repositoryExternalId:
-        repositoryExternalId !== undefined
-          ? String(repositoryExternalId)
-          : config.repositoryExternalId,
-      providerCreatedAt: parseProviderTimestamp(data.created_at),
-      providerUpdatedAt: parseProviderTimestamp(data.updated_at),
-      mergedAt: parseProviderTimestamp(data.merged_at),
-      closedAt: parseProviderTimestamp(data.closed_at),
-    };
+  async findOpenPullRequest(
+    config: FindOpenPullRequestConfig,
+    scope: CredentialScope
+  ): Promise<PullRequestSnapshot | null> {
+    const query = new URLSearchParams({
+      state: "open",
+      head: `${config.owner}:${config.headBranch}`,
+      base: config.baseBranch,
+    });
+    const pulls = await this.appJsonRequired(
+      `/repos/${config.owner}/${config.name}/pulls?${query.toString()}`,
+      scope,
+      z.array(githubPullResponseSchema),
+      "find open pull request"
+    );
+    const match = pulls[0];
+    return match ? toPullRequestSnapshot(match, config) : null;
+  }
+
+  async getPullRequestMergeState(
+    config: GetPullRequestConfig,
+    scope: CredentialScope
+  ): Promise<PullRequestMergeState> {
+    const data = await this.appJsonRequired(
+      `/repos/${config.owner}/${config.name}/pulls/${config.number}`,
+      scope,
+      githubPullResponseSchema.extend({ mergeable_state: z.string().nullable().optional() }),
+      "read pull request merge state"
+    );
+    return { ...toPullRequestSnapshot(data, config), mergeableState: data.mergeable_state ?? null };
+  }
+
+  async listPullRequestCommentBodies(
+    config: GetPullRequestConfig,
+    scope: CredentialScope
+  ): Promise<string[]> {
+    const comments = await this.appJsonRequired(
+      `/repos/${config.owner}/${config.name}/issues/${config.number}/comments?per_page=100`,
+      scope,
+      z.array(z.object({ body: z.string().nullable().optional() })),
+      "list pull request comments"
+    );
+    return comments.map((comment) => comment.body ?? "");
+  }
+
+  async commentOnPullRequest(
+    config: PullRequestCommentConfig,
+    scope: CredentialScope
+  ): Promise<void> {
+    const response = await this.appFetch(
+      `/repos/${config.owner}/${config.name}/issues/${config.number}/comments`,
+      scope,
+      "comment on pull request",
+      "application/vnd.github+json",
+      { method: "POST", body: JSON.stringify({ body: config.body }) }
+    );
+    if (!response.ok) throw await githubResponseError(response, "comment on pull request");
+  }
+
+  async closePullRequest(
+    config: GetPullRequestConfig,
+    scope: CredentialScope
+  ): Promise<PullRequestSnapshot> {
+    const response = await this.appFetch(
+      `/repos/${config.owner}/${config.name}/pulls/${config.number}`,
+      scope,
+      "close pull request",
+      "application/vnd.github+json",
+      { method: "PATCH", body: JSON.stringify({ state: "closed" }) }
+    );
+    if (!response.ok) throw await githubResponseError(response, "close pull request");
+    const data = await parseProviderResponse(
+      response,
+      githubPullResponseSchema,
+      "Failed to close pull request"
+    );
+    return toPullRequestSnapshot(data, config);
+  }
+
+  async mergePullRequest(
+    config: MergePullRequestConfig,
+    scope: CredentialScope
+  ): Promise<PullRequestSnapshot> {
+    const response = await this.appFetch(
+      `/repos/${config.owner}/${config.name}/pulls/${config.number}/merge`,
+      scope,
+      "merge pull request",
+      "application/vnd.github+json",
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          merge_method: config.method,
+          ...(config.headSha === undefined ? {} : { sha: config.headSha }),
+        }),
+      }
+    );
+    if (!response.ok) throw await githubResponseError(response, "merge pull request");
+    return this.getPullRequest(config, scope);
   }
 
   private fetchPullRequest(

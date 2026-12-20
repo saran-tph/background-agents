@@ -164,6 +164,7 @@ export const sendPromptRequestSchema = z
     reasoningEffort: z.string().optional(),
     attachments: z.unknown().optional(),
     callbackContext: z.unknown().optional(),
+    authorText: z.string().max(20_000).optional(),
   })
   .refine(
     (prompt) =>

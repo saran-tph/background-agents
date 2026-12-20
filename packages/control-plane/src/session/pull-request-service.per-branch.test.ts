@@ -72,6 +72,7 @@ function createMockProvider() {
   return {
     name: "github",
     generatePushAuth: vi.fn(async () => ({ authType: "app", token: "app-token" as const })),
+    getBranchHead: vi.fn(async () => "base-sha"),
     getRepository: vi.fn(async (_auth: unknown, config: { owner: string; name: string }) => ({
       owner: config.owner,
       name: config.name,

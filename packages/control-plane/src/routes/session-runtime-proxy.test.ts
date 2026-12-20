@@ -91,6 +91,12 @@ function createDatabase(options: DatabaseOptions = {}): SqlDatabase {
   };
 }
 
+function runtimeRequests(requests: Request[]): Request[] {
+  return requests.filter(
+    (request) => !new URL(request.url).pathname.endsWith(SessionInternalPaths.verifySandboxToken)
+  );
+}
+
 function createEnv(
   fetch: (request: Request) => Promise<Response>,
   database: DatabaseOptions = {}
@@ -144,6 +150,23 @@ describe("session runtime proxy routes", () => {
       path: "/sessions/session-1/pr",
       internal: "createPr",
       init: { headers: JSON_HEADERS, body: JSON.stringify({ title: "T", body: "B" }) },
+    },
+    {
+      method: "POST",
+      path: "/sessions/session-1/pr/close",
+      internal: "closePr",
+      sandbox: true,
+      init: { headers: { ...JSON_HEADERS, ...SANDBOX_HEADERS }, body: JSON.stringify({ pr: "7" }) },
+    },
+    {
+      method: "POST",
+      path: "/sessions/session-1/pr/merge",
+      internal: "mergePr",
+      sandbox: true,
+      init: {
+        headers: { ...JSON_HEADERS, ...SANDBOX_HEADERS },
+        body: JSON.stringify({ pr: "7", method: "squash" }),
+      },
     },
     {
       method: "POST",
@@ -750,6 +773,151 @@ describe("session runtime proxy routes", () => {
       repoOwner: "acme",
       repoName: "backend",
     });
+  });
+
+  it("forwards an existing head branch to create-PR without a checkout head", async () => {
+    const requests: Request[] = [];
+    const fetch = vi.fn(async (request: Request) => {
+      requests.push(request);
+      return Response.json({ prNumber: 7 });
+    });
+
+    const response = await dispatch(
+      new Request("https://test.local/sessions/session-1/pr", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ title: "PR", body: "desc", existingHeadBranch: "feature/pilot" }),
+      }),
+      createEnv(fetch)
+    );
+
+    expect(response.status).toBe(200);
+    await expect(requests[0].json()).resolves.toEqual({
+      title: "PR",
+      body: "desc",
+      existingHeadBranch: "feature/pilot",
+    });
+  });
+
+  it("forwards close-PR with its comment to the session runtime", async () => {
+    const requests: Request[] = [];
+    const fetch = vi.fn(async (request: Request) => {
+      requests.push(request);
+      return Response.json({ prNumber: 7 });
+    });
+
+    const response = await dispatch(
+      new Request("https://test.local/sessions/session-1/pr/close", {
+        method: "POST",
+        headers: { ...JSON_HEADERS, ...SANDBOX_HEADERS },
+        body: JSON.stringify({ pr: "https://github.com/acme/web/pull/7", comment: "superseded" }),
+      }),
+      createEnv(fetch)
+    );
+
+    expect(response.status).toBe(200);
+    expect(new URL(runtimeRequests(requests)[0].url).pathname).toBe(SessionInternalPaths.closePr);
+    await expect(runtimeRequests(requests)[0].json()).resolves.toEqual({
+      pr: "https://github.com/acme/web/pull/7",
+      comment: "superseded",
+    });
+  });
+
+  it("rejects close-PR without a pr reference or with a non-string comment, without forwarding", async () => {
+    const fetch = vi.fn(async () => Response.json({ status: "ok" }));
+    const missing = await dispatch(
+      new Request("https://test.local/sessions/session-1/pr/close", {
+        method: "POST",
+        headers: { ...JSON_HEADERS, ...SANDBOX_HEADERS },
+        body: JSON.stringify({ comment: "x" }),
+      }),
+      createEnv(fetch)
+    );
+    const badComment = await dispatch(
+      new Request("https://test.local/sessions/session-1/pr/close", {
+        method: "POST",
+        headers: { ...JSON_HEADERS, ...SANDBOX_HEADERS },
+        body: JSON.stringify({ pr: "7", comment: 5 }),
+      }),
+      createEnv(fetch)
+    );
+    expect(missing.status).toBe(400);
+    expect(badComment.status).toBe(400);
+    expect(
+      runtimeRequests((fetch.mock.calls as unknown as Array<[Request]>).map((call) => call[0]))
+    ).toHaveLength(0);
+  });
+
+  it("forwards merge-PR with its method to the session runtime", async () => {
+    const requests: Request[] = [];
+    const fetch = vi.fn(async (request: Request) => {
+      requests.push(request);
+      return Response.json({ prNumber: 7 });
+    });
+
+    const response = await dispatch(
+      new Request("https://test.local/sessions/session-1/pr/merge", {
+        method: "POST",
+        headers: { ...JSON_HEADERS, ...SANDBOX_HEADERS },
+        body: JSON.stringify({ pr: "7", method: "rebase" }),
+      }),
+      createEnv(fetch)
+    );
+
+    expect(response.status).toBe(200);
+    expect(new URL(runtimeRequests(requests)[0].url).pathname).toBe(SessionInternalPaths.mergePr);
+    await expect(runtimeRequests(requests)[0].json()).resolves.toEqual({
+      pr: "7",
+      method: "rebase",
+    });
+  });
+
+  it("rejects merge-PR with an unknown method without forwarding", async () => {
+    const fetch = vi.fn(async () => Response.json({ status: "ok" }));
+    const response = await dispatch(
+      new Request("https://test.local/sessions/session-1/pr/merge", {
+        method: "POST",
+        headers: { ...JSON_HEADERS, ...SANDBOX_HEADERS },
+        body: JSON.stringify({ pr: "7", method: "force" }),
+      }),
+      createEnv(fetch)
+    );
+    expect(response.status).toBe(400);
+    expect(
+      runtimeRequests((fetch.mock.calls as unknown as Array<[Request]>).map((call) => call[0]))
+    ).toHaveLength(0);
+  });
+
+  it("refuses a signed-in user calling close or merge as the session sandbox", async () => {
+    const fetch = vi.fn(async () => Response.json({ status: "ok" }));
+    for (const path of ["pr/close", "pr/merge"]) {
+      const response = await dispatch(
+        new Request(`https://test.local/sessions/session-1/${path}`, {
+          method: "POST",
+          headers: JSON_HEADERS,
+          body: JSON.stringify({ pr: "7" }),
+        }),
+        createEnv(fetch)
+      );
+      expect(response.status).toBe(401);
+    }
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("rejects a non-string existing head branch without forwarding", async () => {
+    const fetch = vi.fn(async () => Response.json({ status: "ok" }));
+
+    const response = await dispatch(
+      new Request("https://test.local/sessions/session-1/pr", {
+        method: "POST",
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ title: "PR", body: "desc", existingHeadBranch: 5 }),
+      }),
+      createEnv(fetch)
+    );
+
+    expect(response.status).toBe(400);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("rejects a non-string create-PR repo target without forwarding", async () => {

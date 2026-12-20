@@ -79,6 +79,7 @@ function createTestHarness(
   }));
   const provider = {
     name: "github" as const,
+    getBranchHead: vi.fn(async () => "base-sha"),
     generatePushAuth: vi.fn<SourceControlProvider["generatePushAuth"]>(async () => ({
       authType: "app",
       token: "app-token",

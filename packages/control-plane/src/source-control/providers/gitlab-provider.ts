@@ -19,6 +19,10 @@ import type {
   CreatePullRequestConfig,
   CreatePullRequestResult,
   GetPullRequestConfig,
+  FindOpenPullRequestConfig,
+  MergePullRequestConfig,
+  PullRequestCommentConfig,
+  PullRequestMergeState,
   PullRequestSnapshot,
   BuildManualPullRequestUrlConfig,
   BuildGitPushSpecConfig,
@@ -209,6 +213,13 @@ function parseProviderTimestamp(value: string | null | undefined): number | unde
  * (creating merge requests, push).
  * Credential scopes are ignored: the deployment-wide PAT cannot be narrowed per call.
  */
+function unsupportedPitPrAction(action: string): SourceControlProviderError {
+  return new SourceControlProviderError(
+    `GitLab does not support Pit requests to ${action}`,
+    "permanent"
+  );
+}
+
 export class GitLabSourceControlProvider implements SourceControlProvider {
   readonly name = "gitlab";
 
@@ -360,6 +371,48 @@ export class GitLabSourceControlProvider implements SourceControlProvider {
    * On a 404 with a known stable project id, re-resolves the project's
    * current path by id and retries once (rename/transfer tolerance).
    */
+  async findOpenPullRequest(
+    _config: FindOpenPullRequestConfig,
+    _scope: CredentialScope
+  ): Promise<PullRequestSnapshot | null> {
+    throw unsupportedPitPrAction("find an open merge request");
+  }
+
+  async getPullRequestMergeState(
+    _config: GetPullRequestConfig,
+    _scope: CredentialScope
+  ): Promise<PullRequestMergeState> {
+    throw unsupportedPitPrAction("read merge state");
+  }
+
+  async listPullRequestCommentBodies(
+    _config: GetPullRequestConfig,
+    _scope: CredentialScope
+  ): Promise<string[]> {
+    throw unsupportedPitPrAction("list merge request comments");
+  }
+
+  async commentOnPullRequest(
+    _config: PullRequestCommentConfig,
+    _scope: CredentialScope
+  ): Promise<void> {
+    throw unsupportedPitPrAction("comment on a merge request");
+  }
+
+  async closePullRequest(
+    _config: GetPullRequestConfig,
+    _scope: CredentialScope
+  ): Promise<PullRequestSnapshot> {
+    throw unsupportedPitPrAction("close a merge request");
+  }
+
+  async mergePullRequest(
+    _config: MergePullRequestConfig,
+    _scope: CredentialScope
+  ): Promise<PullRequestSnapshot> {
+    throw unsupportedPitPrAction("merge a merge request");
+  }
+
   async getPullRequest(
     config: GetPullRequestConfig,
     _scope: CredentialScope

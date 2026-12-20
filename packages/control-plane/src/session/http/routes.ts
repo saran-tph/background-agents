@@ -41,6 +41,8 @@ export interface SessionInternalRouteHandlers {
   createPr: SessionInternalRouteHandler;
   pullRequestArtifactSnapshot: SessionInternalRouteHandler;
   pullRequestsRefresh: SessionInternalRouteHandler;
+  closePr: SessionInternalRouteHandler;
+  mergePr: SessionInternalRouteHandler;
   wsToken: SessionInternalRouteHandler;
   updateTitle: SessionInternalRouteHandler;
   budget: SessionInternalRouteHandler;
@@ -120,6 +122,8 @@ export function createSessionInternalRoutes(
       path: SessionInternalPaths.pullRequestsRefresh,
       handler: handlers.pullRequestsRefresh,
     },
+    { method: "POST", path: SessionInternalPaths.closePr, handler: handlers.closePr },
+    { method: "POST", path: SessionInternalPaths.mergePr, handler: handlers.mergePr },
     { method: "POST", path: SessionInternalPaths.wsToken, handler: handlers.wsToken },
     { method: "POST", path: SessionInternalPaths.updateTitle, handler: handlers.updateTitle },
     { method: "POST", path: SessionInternalPaths.budget, handler: handlers.budget },

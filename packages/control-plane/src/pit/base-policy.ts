@@ -3,6 +3,16 @@ import type { PitPolicy } from "./policy.js";
 
 export const PIT_DEFAULT_NEVER_TARGET: readonly string[] = ["master", "main", "production"];
 
+export const PIT_DEFAULT_NO_MERGE: readonly string[] = [
+  "main",
+  "master",
+  "pre-production",
+  "production",
+  "develop",
+  "stage",
+  "staging",
+];
+
 const OUTSIDE_CHARS = /[^A-Za-z0-9._/-]/g;
 
 export function pitLabel(value: string): string {
@@ -10,7 +20,8 @@ export function pitLabel(value: string): string {
   return cleaned.length > 60 ? `${cleaned.slice(0, 60)}...` : cleaned;
 }
 
-export type PitSessionBase = { ok: true; branch: string | undefined } | { ok: false; message: string };
+export type PitSessionBase =
+  { ok: true; branch: string | undefined } | { ok: false; message: string };
 
 export function resolvePitSessionBase(
   policy: PitPolicy | null,
@@ -21,7 +32,8 @@ export function resolvePitSessionBase(
 ): PitSessionBase {
   if (policy === null || review) return { ok: true, branch: requested };
   const repo = policy.repos[repoSlug.toLowerCase()];
-  if (!repo) return { ok: false, message: `Session refused: ${pitLabel(repoSlug)} is not managed by Pit` };
+  if (!repo)
+    return { ok: false, message: `Session refused: ${pitLabel(repoSlug)} is not managed by Pit` };
   if (requested === undefined || requested === "") return { ok: true, branch: repo.baseBranch };
   if (
     part &&
@@ -66,14 +78,24 @@ export function pitIntegrationOf(head: string): string | null {
   return PIT_BRANCH_RE.test(integration) ? integration : null;
 }
 
-export function isPitJanitor(principal: Principal | undefined, janitorTokenId: string | undefined): boolean {
+export function isPitJanitor(
+  principal: Principal | undefined,
+  janitorTokenId: string | undefined
+): boolean {
   return (
-    principal?.kind === "personal-access-token" && !!janitorTokenId && principal.tokenId === janitorTokenId
+    principal?.kind === "personal-access-token" &&
+    !!janitorTokenId &&
+    principal.tokenId === janitorTokenId
   );
 }
 
 const reservedOf = (repo: PitPolicy["repos"][string]): string[] =>
-  [...repo.protectedBranches, ...repo.neverTargetBranches, repo.baseBranch, ...repo.allowedBaseBranches].map((b) => b.toLowerCase());
+  [
+    ...repo.protectedBranches,
+    ...repo.neverTargetBranches,
+    repo.baseBranch,
+    ...repo.allowedBaseBranches,
+  ].map((b) => b.toLowerCase());
 
 export function isPitPartPr(
   policy: PitPolicy | null,
@@ -85,6 +107,7 @@ export function isPitPartPr(
   if (policy === null || !head || !base || !sessionBase) return false;
   const repo = policy.repos[repoSlug.toLowerCase()];
   if (!repo || pitIntegrationOf(head) !== base) return false;
-  if (reservedOf(repo).includes(base.toLowerCase()) || pitIntegrationOf(base) !== null) return false;
+  if (reservedOf(repo).includes(base.toLowerCase()) || pitIntegrationOf(base) !== null)
+    return false;
   return sessionBase === base;
 }

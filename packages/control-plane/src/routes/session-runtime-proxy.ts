@@ -31,6 +31,7 @@ import type { Env } from "../types";
 import {
   error,
   GITHUB_SANDBOX_FALLBACK_ROUTE,
+  GITHUB_SANDBOX_ROUTE,
   GITHUB_USER_OR_SERVICE_ROUTE,
   NO_AUTHORIZATION,
   requireSession,
@@ -297,6 +298,61 @@ async function handleSessionSnapshot(
   return Response.json(snapshot, { headers });
 }
 
+const MERGE_METHODS = ["merge", "squash", "rebase"] as const;
+
+async function parsePrActionBody(
+  request: Request
+): Promise<{ body: Record<string, unknown> } | Response> {
+  const body = await parseJsonBody(request);
+  if (body instanceof Response) return body;
+  if (!isObjectBody(body)) return error("JSON body must be an object");
+  if (typeof body.pr !== "string" || body.pr.trim().length === 0) {
+    return error("pr is required: a PR number or a GitHub PR URL");
+  }
+  return { body };
+}
+
+async function handleClosePR(
+  request: Request,
+  _env: Env,
+  params: SessionParams,
+  ctx: SessionRouteContext
+): Promise<Response> {
+  const parsed = await parsePrActionBody(request);
+  if (parsed instanceof Response) return parsed;
+  const { body } = parsed;
+  if (body.comment != null && typeof body.comment !== "string") {
+    return error("comment must be a string");
+  }
+  return ctx.sessionRuntime.fetch(params.id, SessionInternalPaths.closePr, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pr: body.pr, comment: body.comment }),
+  });
+}
+
+async function handleMergePR(
+  request: Request,
+  _env: Env,
+  params: SessionParams,
+  ctx: SessionRouteContext
+): Promise<Response> {
+  const parsed = await parsePrActionBody(request);
+  if (parsed instanceof Response) return parsed;
+  const { body } = parsed;
+  if (
+    body.method != null &&
+    !MERGE_METHODS.includes(body.method as (typeof MERGE_METHODS)[number])
+  ) {
+    return error("method must be one of merge, squash, rebase");
+  }
+  return ctx.sessionRuntime.fetch(params.id, SessionInternalPaths.mergePr, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pr: body.pr, method: body.method }),
+  });
+}
+
 async function handleCreatePR(
   request: Request,
   _env: Env,
@@ -326,6 +382,10 @@ async function handleCreatePR(
     return error("headBranch must be a string");
   }
 
+  if (body.existingHeadBranch != null && typeof body.existingHeadBranch !== "string") {
+    return error("existingHeadBranch must be a string");
+  }
+
   if (body.repoOwner != null && typeof body.repoOwner !== "string") {
     return error("repoOwner must be a string");
   }
@@ -346,6 +406,7 @@ async function handleCreatePR(
       body: body.body,
       baseBranch: body.baseBranch,
       headBranch: body.headBranch,
+      existingHeadBranch: body.existingHeadBranch,
       repoOwner: body.repoOwner,
       repoName: body.repoName,
       draft: body.draft,
@@ -530,6 +591,16 @@ sessionRuntimeProxyRoutes.post(
     authorization: requireSession("collaborate"),
   }),
   (c) => dispatchSession(c, handleCreatePR)
+);
+sessionRuntimeProxyRoutes.post(
+  "/sessions/:id/pr/close",
+  admit({ ...GITHUB_SANDBOX_ROUTE, authorization: NO_AUTHORIZATION }),
+  (c) => dispatchSession(c, handleClosePR)
+);
+sessionRuntimeProxyRoutes.post(
+  "/sessions/:id/pr/merge",
+  admit({ ...GITHUB_SANDBOX_ROUTE, authorization: NO_AUTHORIZATION }),
+  (c) => dispatchSession(c, handleMergePR)
 );
 sessionRuntimeProxyRoutes.post(
   "/sessions/:id/scm-credentials",

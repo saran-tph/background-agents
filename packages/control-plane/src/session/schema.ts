@@ -196,6 +196,7 @@ CREATE TABLE IF NOT EXISTS messages (
   reasoning_effort TEXT,                            -- Per-message reasoning effort override
   attachments TEXT,                                 -- JSON array
   callback_context TEXT,                            -- JSON callback context for Slack follow-up notifications
+  author_text TEXT,                                 -- The author's own request text, without channel or thread context
   client_request_id TEXT,                           -- Web-client idempotency key
   request_fingerprint TEXT,                         -- Participant-scoped canonical request hash
   autofix_feedback_key TEXT,                        -- Stable provider feedback identity for idempotency
@@ -886,6 +887,11 @@ export const MIGRATIONS: readonly SchemaMigration[] = [
       sql.exec(MESSAGE_BATCH_MEMBERS_TABLE_SQL);
       sql.exec(MESSAGE_BATCH_MEMBERS_INDEXES_SQL);
     },
+  },
+  {
+    id: 63,
+    description: "Keep the author's own request text for action checks",
+    run: `ALTER TABLE messages ADD COLUMN author_text TEXT`,
   },
 ];
 

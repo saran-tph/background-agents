@@ -18,6 +18,8 @@ export const PIT_FIXER_CREDENTIAL_PERMISSIONS = {
 export interface PitRepoPolicy {
   baseBranch: string;
   protectedBranches: string[];
+  noMergeBranches: string[];
+  admins: string[];
   staging?: PitStagingPolicy;
 }
 
@@ -32,7 +34,8 @@ export const PIT_SANDBOX_TOKEN_PERMISSIONS = {
 } as const;
 
 const PIT_BRANCH_RE = /^pit\/[a-z0-9]+(?:-[a-z0-9]+)*-[a-z0-9]{6}$/;
-import { PIT_DEFAULT_NEVER_TARGET, pitLabel } from "./base-policy.js";
+import { branchMatchesPatterns } from "./branch-match.js";
+import { PIT_DEFAULT_NEVER_TARGET, PIT_DEFAULT_NO_MERGE, pitLabel } from "./base-policy.js";
 
 const ATTRIBUTION_LINE: readonly RegExp[] = [
   /^[\s>*-]*co-authored-by\s*:/i,
@@ -43,7 +46,8 @@ const ATTRIBUTION_LINE: readonly RegExp[] = [
 export function parsePitPolicy(raw: string | undefined): PitPolicy | null {
   if (raw === undefined || raw.trim() === "") return null;
   const data: unknown = JSON.parse(raw);
-  const reposRaw = typeof data === "object" && data !== null ? (data as { repos?: unknown }).repos : undefined;
+  const reposRaw =
+    typeof data === "object" && data !== null ? (data as { repos?: unknown }).repos : undefined;
   if (typeof reposRaw !== "object" || reposRaw === null) {
     throw new Error("PIT_POLICY must be an object with a repos map");
   }
@@ -51,7 +55,8 @@ export function parsePitPolicy(raw: string | undefined): PitPolicy | null {
   for (const [slug, value] of Object.entries(reposRaw as Record<string, unknown>)) {
     const entry = value as Partial<PitRepoPolicy> | null;
     const branches = entry?.protectedBranches;
-    const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((b) => typeof b === "string");
+    const isStrings = (v: unknown): v is string[] =>
+      Array.isArray(v) && v.every((b) => typeof b === "string");
     if (typeof entry?.baseBranch !== "string" || !isStrings(branches)) {
       throw new Error(`PIT_POLICY repo ${slug} is malformed`);
     }
@@ -64,6 +69,20 @@ export function parsePitPolicy(raw: string | undefined): PitPolicy | null {
       !allowed.includes(entry.baseBranch) ||
       allowed.some((b) => neverSet.has(b.toLowerCase()))
     ) {
+      throw new Error(`PIT_POLICY repo ${slug} is malformed`);
+    }
+    const noMerge = entry.noMergeBranches ?? [...PIT_DEFAULT_NO_MERGE];
+    if (!isStrings(noMerge)) {
+      throw new Error(`PIT_POLICY repo ${slug} is malformed`);
+    }
+    const star = noMerge.find((pattern) => pattern.includes("*"));
+    if (star !== undefined) {
+      throw new Error(
+        `PIT_POLICY repo ${slug} noMergeBranches entry "${star}" uses *, which is unsupported: list exact branch names`
+      );
+    }
+    const admins = entry.admins ?? [];
+    if (!isStrings(admins)) {
       throw new Error(`PIT_POLICY repo ${slug} is malformed`);
     }
     const staging = entry.staging;
@@ -82,6 +101,8 @@ export function parsePitPolicy(raw: string | undefined): PitPolicy | null {
       baseBranch: entry.baseBranch,
       allowedBaseBranches: allowed,
       neverTargetBranches: never,
+      noMergeBranches: noMerge,
+      admins,
       protectedBranches: branches,
       ...(staging ? { staging } : {}),
     };
@@ -135,12 +156,35 @@ export function checkPitBase(
   return null;
 }
 
-export function checkPitPushBranch(policy: PitPolicy | null, repoSlug: string, ref: string): string | null {
+export function checkPitMergeBase(
+  policy: PitPolicy | null,
+  repoSlug: string,
+  base: string
+): string | null {
+  if (policy === null) return "Merge refused: Pit policy is not configured";
+  const repo = policy.repos[repoSlug.toLowerCase()];
+  if (!repo) return `Merge refused: ${repoSlug} is not managed by Pit`;
+  if (branchMatchesPatterns(base, repo.noMergeBranches)) {
+    return `This base is flagged (${pitLabel(base)}): a human must merge it`;
+  }
+  return null;
+}
+
+export function checkPitPushBranch(
+  policy: PitPolicy | null,
+  repoSlug: string,
+  ref: string
+): string | null {
   if (policy === null) return null;
   const repo = policy.repos[repoSlug.toLowerCase()];
   if (!repo) return `Push refused: ${repoSlug} is not managed by Pit`;
   const branch = ref.replace(/^refs\/heads\//, "");
-  const reserved = [...repo.protectedBranches, ...repo.neverTargetBranches, repo.baseBranch, ...repo.allowedBaseBranches].map((b) => b.toLowerCase());
+  const reserved = [
+    ...repo.protectedBranches,
+    ...repo.neverTargetBranches,
+    repo.baseBranch,
+    ...repo.allowedBaseBranches,
+  ].map((b) => b.toLowerCase());
   if (reserved.includes(branch.toLowerCase())) {
     return `Push refused: ${pitLabel(branch)} is a base or protected branch of ${repoSlug}; Pit only pushes pit/* branches`;
   }
@@ -150,7 +194,8 @@ export function checkPitPushBranch(policy: PitPolicy | null, repoSlug: string, r
   return null;
 }
 
-const TITLE_ATTRIBUTION_TAIL = /[\s\-–—|]*(?:🤖\s*)?(?:co-authored-by\s*:|generated (?:with|by)\b).*$/i;
+const TITLE_ATTRIBUTION_TAIL =
+  /[\s\-–—|]*(?:🤖\s*)?(?:co-authored-by\s*:|generated (?:with|by)\b).*$/i;
 
 export function stripPitTitle(title: string): string {
   return stripPitAttribution(title)

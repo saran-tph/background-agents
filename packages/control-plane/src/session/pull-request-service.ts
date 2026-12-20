@@ -1,6 +1,6 @@
 import { generateBranchName } from "@open-inspect/shared/git";
 import type { ScmSettings } from "@open-inspect/shared/types/integrations";
-import { checkPitAgentBase, isPitPartPr, pitIntegrationOf } from "../pit/base-policy";
+import { isPitPartPr, pitIntegrationOf } from "../pit/base-policy";
 import { redactOutbound } from "../pit/outbound-redaction";
 import { toDisplayStatus } from "@open-inspect/shared/types/artifacts";
 import type {
@@ -15,7 +15,6 @@ import {
   sanitizeBranchName,
   type ResolveHeadBranchForPrResult,
 } from "../source-control/branch-resolution";
-import { checkPitBase } from "../pit/policy";
 import {
   SourceControlProviderError,
   type SourceControlProvider,
@@ -54,6 +53,7 @@ export interface CreatePullRequestInput {
   body: string;
   baseBranch?: string;
   headBranch?: string;
+  existingHeadBranch?: string;
   /**
    * Target member repository, already validated against the session's
    * repository list by the HTTP handler (canonical casing).
@@ -212,30 +212,25 @@ export class SessionPullRequestService {
     const memberRow = target.row;
     const isPrimary = target.isPrimary;
     const targetRepo = { repoOwner: target.repoOwner, repoName: target.repoName };
+    const slug = `${targetRepo.repoOwner}/${targetRepo.repoName}`;
     const pitPartPr = isPitPartPr(
       this.deps.pitPolicy ?? null,
-      `${targetRepo.repoOwner}/${targetRepo.repoName}`,
+      slug,
       input.headBranch,
       input.baseBranch || target.baseBranch || undefined,
       target.baseBranch
     );
-    if (this.deps.pitPolicy && !pitPartPr && input.headBranch && pitIntegrationOf(input.headBranch) !== null) {
+    if (
+      this.deps.pitPolicy &&
+      !pitPartPr &&
+      input.headBranch &&
+      pitIntegrationOf(input.headBranch) !== null
+    ) {
       return {
         kind: "error",
         status: 400,
         error: "Pull request refused: a part branch may only target its own integration branch",
       };
-    }
-    const pitAgentBaseError = pitPartPr
-      ? null
-      : checkPitAgentBase(
-          this.deps.pitPolicy ?? null,
-          `${targetRepo.repoOwner}/${targetRepo.repoName}`,
-          input.baseBranch,
-          target.baseBranch
-        );
-    if (pitAgentBaseError) {
-      return { kind: "error", status: 400, error: pitAgentBaseError };
     }
 
     this.deps.log.info("Creating PR", {
@@ -302,53 +297,19 @@ export class SessionPullRequestService {
         name: targetRepo.repoName,
       });
       // Base: requested > the entry's base branch (the row's, or the scalar
-      // mirror's for sessions without member rows) > repo default.
       const baseBranch = input.baseBranch || target.baseBranch || repoInfo.defaultBranch;
-      const pitBaseError = pitPartPr
-        ? null
-        : checkPitBase(
-            this.deps.pitPolicy ?? null,
-            `${targetRepo.repoOwner}/${targetRepo.repoName}`,
-            baseBranch
-          );
-      if (pitBaseError) {
-        return { kind: "error", status: 400, error: pitBaseError };
-      }
-      // The target repo's working branch; member rows written before PR flow
-      // existed have a null branch_name while the scalar mirror is set, so
-      // the primary falls back to the scalar.
-      const targetBranchName = memberRow?.branch_name ?? (isPrimary ? session.branch_name : null);
-      const branchResolution = resolveHeadBranchForPr({
-        requestedHeadBranch: input.headBranch,
-        sessionBranchName: targetBranchName,
-        generatedBranchName: generatedHeadBranch,
-        baseBranch,
-      });
-      const headBranch = branchResolution.headBranch;
-      this.deps.log.info("Resolved PR head branch", {
-        requested_head_branch: input.headBranch ?? null,
-        session_branch_name: targetBranchName,
-        generated_head_branch: generatedHeadBranch,
-        resolved_head_branch: headBranch,
-        resolution_source: branchResolution.source,
-        base_branch: baseBranch,
-      });
-      const sanitizedHeadBranch = sanitizeBranchName(headBranch);
-      if (!sanitizedHeadBranch) {
+      const baseExists = await this.deps.sourceControlProvider.getBranchHead(
+        { owner: targetRepo.repoOwner, name: targetRepo.repoName, branch: baseBranch },
+        credentialScope
+      );
+      if (baseExists === null) {
         return {
           kind: "error",
           status: 400,
-          error: "headBranch must be a valid branch name",
+          error: `Pull request refused: base branch "${baseBranch}" does not exist on ${slug}`,
         };
       }
-      const pitPushError = checkPitPushBranch(
-        this.deps.pitPolicy ?? null,
-        `${targetRepo.repoOwner}/${targetRepo.repoName}`,
-        sanitizedHeadBranch
-      );
-      if (pitPushError) {
-        return { kind: "error", status: 400, error: pitPushError };
-      }
+
       const title = stripPitTitle(input.title);
       if (title === "") {
         return {
@@ -358,72 +319,155 @@ export class SessionPullRequestService {
         };
       }
 
-      // The claim above serializes in-flight creation; this scan catches PRs
-      // persisted by earlier (completed) requests. Only a PR on the same head
-      // branch conflicts — each branch carries its own pull request.
-      const headMatches = listPrArtifactsForHead(
-        this.deps.artifactRepository.listArtifacts(),
-        targetRepo,
-        isPrimary,
-        { headBranch: sanitizedHeadBranch, generatedHeadBranch }
-      );
-      const existingOpenPr = await this.resolveExistingOpenPullRequest(
-        headMatches,
-        targetRepo,
-        sessionId,
-        credentialScope,
-        {
-          sanitizedHeadBranch,
-          generatedHeadBranch,
-          resolutionSource: branchResolution.source,
-          requestedBaseBranch: input.baseBranch,
-          resolvedBaseBranch: baseBranch,
+      let sanitizedHeadBranch: string;
+      if (input.existingHeadBranch !== undefined) {
+        const existingHead = sanitizeBranchName(input.existingHeadBranch);
+        if (!existingHead) {
+          return { kind: "error", status: 400, error: "headBranch must be a valid branch name" };
         }
-      );
-
-      const pushSpec = this.deps.sourceControlProvider.buildGitPushSpec({
-        owner: targetRepo.repoOwner,
-        name: targetRepo.repoName,
-        sourceRef: "HEAD",
-        targetBranch: sanitizedHeadBranch,
-        auth: pushAuth,
-        force: true,
-      });
-
-      const pushResult = await this.deps.pushBranchToRemote(pushSpec);
-      if (!pushResult.success) {
-        return { kind: "error", status: 500, error: pushResult.error };
-      }
-
-      if (memberRow && memberRow.branch_name !== sanitizedHeadBranch) {
-        this.deps.repository.updateSessionRepositoryBranch(
-          memberRow.repo_owner,
-          memberRow.repo_name,
-          sanitizedHeadBranch
+        if (normalizeBranchName(existingHead) === normalizeBranchName(baseBranch)) {
+          return {
+            kind: "error",
+            status: 400,
+            error: `Pull request refused: head and base are both "${baseBranch}"`,
+          };
+        }
+        const headExists = await this.deps.sourceControlProvider.getBranchHead(
+          { owner: targetRepo.repoOwner, name: targetRepo.repoName, branch: existingHead },
+          credentialScope
         );
-      }
-      if (isPrimary && session.branch_name !== sanitizedHeadBranch) {
-        this.deps.repository.updateSessionBranch(session.id, sanitizedHeadBranch);
-      }
-      // Broadcast even when the stored branch is already current so connected clients converge
-      // after missed or out-of-order updates.
-      this.deps.messenger.broadcast({
-        type: "session_branch",
-        branchName: sanitizedHeadBranch,
-        repoOwner: targetRepo.repoOwner,
-        repoName: targetRepo.repoName,
-      });
+        if (headExists === null) {
+          return {
+            kind: "error",
+            status: 400,
+            error: `Pull request refused: branch "${existingHead}" does not exist on ${slug}; push it first or omit headBranch`,
+          };
+        }
+        const open = await this.deps.sourceControlProvider.findOpenPullRequest(
+          {
+            owner: targetRepo.repoOwner,
+            name: targetRepo.repoName,
+            headBranch: existingHead,
+            baseBranch,
+          },
+          credentialScope
+        );
+        if (open) {
+          return {
+            kind: "created",
+            prNumber: open.number,
+            prUrl: open.url,
+            state: toDisplayStatus(open),
+            headBranch: existingHead,
+            baseBranch,
+            updated: true,
+          };
+        }
+        sanitizedHeadBranch = existingHead;
+      } else {
+        const targetBranchName = memberRow?.branch_name ?? (isPrimary ? session.branch_name : null);
+        const branchResolution = resolveHeadBranchForPr({
+          requestedHeadBranch: input.headBranch,
+          sessionBranchName: targetBranchName,
+          generatedBranchName: generatedHeadBranch,
+          baseBranch,
+        });
+        const headBranch = branchResolution.headBranch;
+        this.deps.log.info("Resolved PR head branch", {
+          requested_head_branch: input.headBranch ?? null,
+          session_branch_name: targetBranchName,
+          generated_head_branch: generatedHeadBranch,
+          resolved_head_branch: headBranch,
+          resolution_source: branchResolution.source,
+          base_branch: baseBranch,
+        });
+        const pushedHeadBranch = sanitizeBranchName(headBranch);
+        if (!pushedHeadBranch) {
+          return {
+            kind: "error",
+            status: 400,
+            error: "headBranch must be a valid branch name",
+          };
+        }
+        if (normalizeBranchName(pushedHeadBranch) === normalizeBranchName(baseBranch)) {
+          return {
+            kind: "error",
+            status: 400,
+            error: `Pull request refused: head and base are both "${baseBranch}"`,
+          };
+        }
+        const pitPushError = checkPitPushBranch(
+          this.deps.pitPolicy ?? null,
+          slug,
+          pushedHeadBranch
+        );
+        if (pitPushError) {
+          return { kind: "error", status: 400, error: pitPushError };
+        }
 
-      if (existingOpenPr) {
-        return {
-          kind: "created",
-          prNumber: existingOpenPr.prNumber,
-          prUrl: existingOpenPr.prUrl,
-          state: existingOpenPr.state,
-          headBranch: sanitizedHeadBranch,
-          baseBranch: existingOpenPr.baseBranch,
-          updated: true,
-        };
+        const headMatches = listPrArtifactsForHead(
+          this.deps.artifactRepository.listArtifacts(),
+          targetRepo,
+          isPrimary,
+          { headBranch: pushedHeadBranch, generatedHeadBranch }
+        );
+        const existingOpenPr = await this.resolveExistingOpenPullRequest(
+          headMatches,
+          targetRepo,
+          sessionId,
+          credentialScope,
+          {
+            sanitizedHeadBranch: pushedHeadBranch,
+            generatedHeadBranch,
+            resolutionSource: branchResolution.source,
+            requestedBaseBranch: input.baseBranch,
+            resolvedBaseBranch: baseBranch,
+          }
+        );
+
+        const pushSpec = this.deps.sourceControlProvider.buildGitPushSpec({
+          owner: targetRepo.repoOwner,
+          name: targetRepo.repoName,
+          sourceRef: "HEAD",
+          targetBranch: pushedHeadBranch,
+          auth: pushAuth,
+          force: true,
+        });
+
+        const pushResult = await this.deps.pushBranchToRemote(pushSpec);
+        if (!pushResult.success) {
+          return { kind: "error", status: 500, error: pushResult.error };
+        }
+
+        if (memberRow && memberRow.branch_name !== pushedHeadBranch) {
+          this.deps.repository.updateSessionRepositoryBranch(
+            memberRow.repo_owner,
+            memberRow.repo_name,
+            pushedHeadBranch
+          );
+        }
+        if (isPrimary && session.branch_name !== pushedHeadBranch) {
+          this.deps.repository.updateSessionBranch(session.id, pushedHeadBranch);
+        }
+        this.deps.messenger.broadcast({
+          type: "session_branch",
+          branchName: pushedHeadBranch,
+          repoOwner: targetRepo.repoOwner,
+          repoName: targetRepo.repoName,
+        });
+
+        if (existingOpenPr) {
+          return {
+            kind: "created",
+            prNumber: existingOpenPr.prNumber,
+            prUrl: existingOpenPr.prUrl,
+            state: existingOpenPr.state,
+            headBranch: pushedHeadBranch,
+            baseBranch: existingOpenPr.baseBranch,
+            updated: true,
+          };
+        }
+        sanitizedHeadBranch = pushedHeadBranch;
       }
 
       // Resolve user OAuth at the last possible moment so branch work cannot

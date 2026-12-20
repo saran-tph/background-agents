@@ -33,7 +33,32 @@ import { error, json, GITHUB_USER_OR_SERVICE_ROUTE, requireSession } from "./sha
 import { parseJsonBody } from "./body";
 import { type SessionRouteContext, dispatchSession } from "./session-route";
 
+import type { Principal } from "../auth/principal";
+import type { MessageSource } from "@open-inspect/shared/types/sessions";
+import type { ServiceName } from "@open-inspect/shared/service-auth";
+
 const logger = createLogger("router:session-prompt");
+
+const SERVICE_PROMPT_SOURCE: Partial<Record<ServiceName, MessageSource>> = {
+  web: "web",
+  "slack-bot": "slack",
+  "github-bot": "github",
+  "linear-bot": "linear",
+};
+
+export function derivePromptSource(principal: Principal | undefined): MessageSource | null {
+  if (principal === undefined) return null;
+  switch (principal.kind) {
+    case "user":
+      return "web";
+    case "personal-access-token":
+      return "api";
+    case "sandbox":
+      return "agent";
+    case "service":
+      return SERVICE_PROMPT_SOURCE[principal.service] ?? null;
+  }
+}
 
 function validateAttachments(raw: unknown): SessionAttachmentReference[] | Response | undefined {
   if (raw === undefined) return undefined;
@@ -48,6 +73,15 @@ function validateAttachments(raw: unknown): SessionAttachmentReference[] | Respo
     return error("Invalid attachments", 400);
   }
   return result.data;
+}
+
+export function promptAuthorText(
+  principal: Principal | undefined,
+  authorText: string | undefined
+): string | undefined {
+  if (authorText === undefined) return undefined;
+  if (principal?.kind !== "service" || principal.service !== "slack-bot") return undefined;
+  return authorText;
 }
 
 export async function handleSessionPrompt(
@@ -87,6 +121,16 @@ export async function handleSessionPrompt(
   if (ctx.principal?.kind === "personal-access-token" && body.attachments !== undefined) {
     return error("Attachments are not accepted from personal access tokens", 400);
   }
+  const source = derivePromptSource(ctx.principal);
+  const authorText = promptAuthorText(ctx.principal, body.authorText);
+  if (body.authorText !== undefined && authorText === undefined) {
+    logger.warn("Dropped authorText from an unauthorized principal", {
+      event: "identity.author_text_dropped",
+      request_id: ctx.request_id,
+      trace_id: ctx.trace_id,
+    });
+  }
+  if (source === null) return error("This caller cannot send prompts", 403);
   const attachments = validateAttachments(body.attachments);
   if (attachments instanceof Response) return attachments;
 
@@ -149,7 +193,8 @@ export async function handleSessionPrompt(
           !!ctx.principal.actor)),
     // A token's prompts (the hosted MCP server's included) are not the web composer's,
     // whatever source the body asserts: merged turns and queue rules tell them apart.
-    source: ctx.principal?.kind === "personal-access-token" ? "api" : body.source || "web",
+    source,
+    authorText,
     model: body.model,
     reasoningEffort: body.reasoningEffort,
     attachments,

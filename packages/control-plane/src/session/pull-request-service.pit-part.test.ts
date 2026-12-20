@@ -34,19 +34,44 @@ describe("Pit part PRs through the PR tool", () => {
     });
   });
   it.each([
-    ["a part head into the allowed base", "feature/base", { headBranch: P1, baseBranch: "feature/base" }],
+    [
+      "a part head into the allowed base",
+      "feature/base",
+      { headBranch: P1, baseBranch: "feature/base" },
+    ],
     ["a part head with no base from an allowed-base session", "feature/base", { headBranch: P1 }],
-    ["part 1 from a session on the allowed base", "feature/base", { headBranch: P1, baseBranch: INT }],
-    ["a part head into another group's integration branch", "feature/base", { headBranch: P1, baseBranch: "pit/other-cd34ef" }],
-    ["a normal head into an integration branch", "feature/base", { headBranch: "pit/fix-x-ab12cd", baseBranch: INT }],
-    ["a reviewer-like session (base is a PR head)", "pit/fix-login-cd34ef", { headBranch: P1, baseBranch: INT }],
+    [
+      "part 1 from a session on the allowed base",
+      "feature/base",
+      { headBranch: P1, baseBranch: INT },
+    ],
+    [
+      "a part head into another group's integration branch",
+      "feature/base",
+      { headBranch: P1, baseBranch: "pit/other-cd34ef" },
+    ],
+    [
+      "a normal head into an integration branch",
+      "feature/base",
+      { headBranch: "pit/fix-x-ab12cd", baseBranch: INT },
+    ],
+    [
+      "a reviewer-like session (base is a PR head)",
+      "pit/fix-login-cd34ef",
+      { headBranch: P1, baseBranch: INT },
+    ],
   ])("refuses %s before any push", async (_n, sessionBase, over) => {
     const h = createPitHarness(policy, sessionBase);
-    expect(await h.createPullRequest(createPitInput(over))).toMatchObject({ kind: "error", status: 400 });
+    expect(await h.createPullRequest(createPitInput(over))).toMatchObject({
+      kind: "error",
+      status: 400,
+    });
     expect(h.deps.pushBranchToRemote).not.toHaveBeenCalled();
   });
   it("does nothing without a policy", async () => {
-    const h = createPitHarness(null, "feature/base");
-    expect(await h.createPullRequest(createPitInput({ headBranch: P1, baseBranch: INT }))).toMatchObject({ kind: "created" });
+    const h = createPitHarness(null, "feature/base", { remoteBranches: [INT, "feature/base"] });
+    expect(
+      await h.createPullRequest(createPitInput({ headBranch: P1, baseBranch: INT }))
+    ).toMatchObject({ kind: "created" });
   });
 });

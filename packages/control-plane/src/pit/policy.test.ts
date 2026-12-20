@@ -77,19 +77,35 @@ describe("parsePitPolicy", () => {
 
 describe("parsePitPolicy migration", () => {
   it("accepts an old policy without the new keys", () => {
-    const old = parsePitPolicy(JSON.stringify({ repos: { "a/b": { baseBranch: "feature/x", protectedBranches: ["main"] } } }));
+    const old = parsePitPolicy(
+      JSON.stringify({ repos: { "a/b": { baseBranch: "feature/x", protectedBranches: ["main"] } } })
+    );
     expect(old?.repos["a/b"]).toEqual({
       baseBranch: "feature/x",
       allowedBaseBranches: ["feature/x"],
       neverTargetBranches: ["master", "main", "production"],
+      noMergeBranches: [
+        "main",
+        "master",
+        "pre-production",
+        "production",
+        "develop",
+        "stage",
+        "staging",
+      ],
+      admins: [],
       protectedBranches: ["main"],
     });
   });
   it("throws when the allowed list lacks the default or contains a never-target branch", () => {
     const bad = (extra: object) =>
-      JSON.stringify({ repos: { "a/b": { baseBranch: "feature/x", protectedBranches: [], ...extra } } });
+      JSON.stringify({
+        repos: { "a/b": { baseBranch: "feature/x", protectedBranches: [], ...extra } },
+      });
     expect(() => parsePitPolicy(bad({ allowedBaseBranches: ["develop"] }))).toThrow(/a\/b/);
-    expect(() => parsePitPolicy(bad({ allowedBaseBranches: ["feature/x", "master"] }))).toThrow(/a\/b/);
+    expect(() => parsePitPolicy(bad({ allowedBaseBranches: ["feature/x", "master"] }))).toThrow(
+      /a\/b/
+    );
   });
 });
 
@@ -108,17 +124,27 @@ describe("checkPitBase", () => {
     expect(msg).toContain("acme/web");
     expect(msg).toContain("feature/base, develop");
   });
-  it("refuses a repo outside the policy", () => expect(checkPitBase(policy, "acme/other", "feature/base")).toContain("not managed"));
+  it("refuses a repo outside the policy", () =>
+    expect(checkPitBase(policy, "acme/other", "feature/base")).toContain("not managed"));
 });
 
 describe("checkPitPushBranch", () => {
   const policy = parsePitPolicy(raw);
-  it("is off without a policy", () => expect(checkPitPushBranch(null, "acme/web", "main")).toBeNull());
+  it("is off without a policy", () =>
+    expect(checkPitPushBranch(null, "acme/web", "main")).toBeNull());
   it("accepts pit branches, with or without refs/heads/", () => {
     expect(checkPitPushBranch(policy, "acme/web", "pit/fix-x-ab12cd")).toBeNull();
     expect(checkPitPushBranch(policy, "acme/web", "refs/heads/pit/fix-x-ab12cd")).toBeNull();
   });
-  it.each(["main", "Feature/Base", "develop", "master", "feature-x", "pit/nosuffix", "pit/fix-x-AB12CD"])("refuses %s", (ref) => {
+  it.each([
+    "main",
+    "Feature/Base",
+    "develop",
+    "master",
+    "feature-x",
+    "pit/nosuffix",
+    "pit/fix-x-AB12CD",
+  ])("refuses %s", (ref) => {
     expect(checkPitPushBranch(policy, "acme/web", ref)).toContain("acme/web");
   });
 });

@@ -110,6 +110,7 @@ const options = {
   channel: "C123",
   threadTs: "111.222",
   messageText: "Fix it",
+  authorText: "Fix it",
   actor,
   launchSettings,
   startingStatus,

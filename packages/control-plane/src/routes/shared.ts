@@ -453,6 +453,11 @@ export const GITHUB_SANDBOX_FALLBACK_ROUTE = {
   supportedScmProviders: ["github"],
 } as const satisfies RoutePolicy;
 
+export const GITHUB_SANDBOX_ROUTE = {
+  authentication: { kind: "sandbox", ...SESSION_ID_BINDING },
+  supportedScmProviders: ["github"],
+} as const satisfies RoutePolicy;
+
 export const SCM_AGNOSTIC_SANDBOX_FALLBACK_ROUTE = {
   authentication: { kind: "user-or-service-with-sandbox-fallback", ...SESSION_ID_BINDING },
   supportedScmProviders: "all",

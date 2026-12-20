@@ -398,6 +398,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
         channelContext +
         interimContext +
         formatAttributedRequest(actor.senderLabel, requestText, forwarded.entries),
+      authorText: requestText,
       authorId: `slack:${user}`,
       attachments: await preparePromptImageAttachments(
         env,
@@ -639,6 +640,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     channel,
     threadTs: threadKey,
     messageText: formatAttributedRequest(actor.senderLabel, requestText, forwarded.entries),
+    authorText: requestText,
     actor,
     messageTs: ts,
     reactionMessageTs: reacted ? ts : undefined,

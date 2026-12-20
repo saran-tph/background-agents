@@ -155,6 +155,7 @@ export interface CreateMessageData {
   reasoningEffort?: string | null;
   attachments?: string | null;
   callbackContext?: string | null;
+  authorText?: string | null;
   clientRequestId?: string | null;
   requestFingerprint?: string | null;
   autofixFeedbackKey?: string | null;
@@ -549,7 +550,10 @@ export class MessageRepository {
        WHERE source = 'slack' AND callback_context IS NOT NULL
        ORDER BY created_at ASC LIMIT 1`
     );
-    return parseStorageRows(result.toArray(), messageCallbackContextRowSchema)[0]?.callback_context ?? null;
+    return (
+      parseStorageRows(result.toArray(), messageCallbackContextRowSchema)[0]?.callback_context ??
+      null
+    );
   }
 
   getFirstMessageContent(): string | null {
@@ -562,10 +566,10 @@ export class MessageRepository {
     this.sql.exec(
       `INSERT INTO messages (
          id, author_id, author_canonical_user_id, content, source, model, reasoning_effort,
-         attachments, callback_context, client_request_id, request_fingerprint,
+         attachments, callback_context, author_text, client_request_id, request_fingerprint,
          autofix_feedback_key, autofix_pr_key, origin_context, status, created_at,
          admitted_canonical_user_id, mcp_eligible
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       data.id,
       data.authorId,
       data.authorCanonicalUserId ?? null,
@@ -575,6 +579,7 @@ export class MessageRepository {
       data.reasoningEffort ?? null,
       data.attachments ?? null,
       data.callbackContext ?? null,
+      data.authorText ?? null,
       data.clientRequestId ?? null,
       data.requestFingerprint ?? null,
       data.autofixFeedbackKey ?? null,
@@ -806,6 +811,36 @@ export class MessageRepository {
     );
     const rows = parseStorageRows(result.toArray(), messageProcessingAuthorRowSchema);
     return rows[0] ?? null;
+  }
+
+  getProcessingMessageRecord(): {
+    id: string;
+    authorId: string;
+    content: string;
+    source: string | null;
+    intentText: string | null;
+  } | null {
+    const result = this.sql.exec(
+      "SELECT id, author_id, content, source, author_text FROM messages WHERE status = 'processing' LIMIT 1"
+    );
+    const row = result.toArray()[0] as
+      | {
+          id: string;
+          author_id: string;
+          content: string;
+          source: string | null;
+          author_text: string | null;
+        }
+      | undefined;
+    return row
+      ? {
+          id: row.id,
+          authorId: row.author_id,
+          content: row.content,
+          source: row.source,
+          intentText: row.author_text,
+        }
+      : null;
   }
 
   /**
