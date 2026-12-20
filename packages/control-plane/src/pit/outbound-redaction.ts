@@ -12,14 +12,21 @@ function base64Of(value: string): string {
   return btoa(binary);
 }
 
+function base64UrlOf(value: string): string {
+  return base64Of(value).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function hexOf(value: string): string {
+  return Array.from(new TextEncoder().encode(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 function variantsOf(value: string): string[] {
   const forms = new Set<string>();
-  const bases = [value, jsonEscaped(value)];
-  for (const base of bases) {
-    forms.add(base);
-    forms.add(encodeURIComponent(base));
-    forms.add(base64Of(base));
-    forms.add(jsonEscaped(base));
+  for (const base of [value, jsonEscaped(value)]) {
+    for (const form of [base, encodeURIComponent(base), base64Of(base), base64UrlOf(base), hexOf(base), jsonEscaped(base)]) {
+      forms.add(form);
+      forms.add(form.toUpperCase());
+    }
   }
   return [...forms];
 }

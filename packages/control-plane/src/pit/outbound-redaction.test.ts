@@ -26,4 +26,16 @@ describe("redactOutbound", () => {
     expect(out).not.toContain(encodeURIComponent(SECRET));
     expect(out).not.toContain(Buffer.from(SECRET).toString("base64"));
   });
+
+  it("replaces base64url, lowercase hex and uppercased forms of a secret", () => {
+    const values = outboundSecretValues({ API_TOKEN: SECRET });
+    const base64url = Buffer.from(SECRET).toString("base64url");
+    const hex = Buffer.from(SECRET).toString("hex");
+    const text = `a ${base64url} b ${hex} c ${SECRET.toUpperCase()} d ${hex.toUpperCase()}`;
+    const out = redactOutbound(text, values);
+    expect(out).not.toContain(base64url);
+    expect(out).not.toContain(hex);
+    expect(out).not.toContain(SECRET.toUpperCase());
+    expect(out).not.toContain(hex.toUpperCase());
+  });
 });
