@@ -126,6 +126,11 @@ class FakeStatement implements SqlStatement {
       this.db.sessionIndexBinds.push(this.bound[0]);
       return Promise.resolve(this.db.sessionIndexRow as T | null);
     }
+    if (this.query === "SELECT github_review FROM sessions WHERE id = ?") {
+      this.db.githubReviewBinds.push(this.bound[0]);
+      if (this.db.githubReviewFails) return Promise.reject(new Error("D1_ERROR: no such table: sessions"));
+      return Promise.resolve({ github_review: this.db.githubReview } as T);
+    }
     if (this.query.includes("FROM model_provider_accounts")) {
       return Promise.resolve((this.db.accountRow as T | null) ?? null);
     }
@@ -151,6 +156,11 @@ class FakeSqlDatabase implements SqlDatabase {
   accountRow: D1Row | null = null;
   sessionIndexRow: D1Row | null = null;
   readonly sessionIndexBinds: unknown[] = [];
+  /** The `github_review` flag the trace-context read sees (0 unless a test sets it). */
+  githubReview = 0;
+  /** Set to model a D1 outage on the trace-context read alone. */
+  githubReviewFails = false;
+  readonly githubReviewBinds: unknown[] = [];
   globalSecretRows: D1Row[] = [];
   readonly repoSecretRowsByRepoId = new Map<number, D1Row[]>();
   readonly environmentSecretRowsById = new Map<string, D1Row[]>();
@@ -296,6 +306,7 @@ function makeHarness(
     pitPolicy?: string;
     requirePolicy?: boolean;
     resolveRepoId?: (session: SessionRow) => Promise<number>;
+    traceSources?: () => { callbackContext: string | null; firstMessage: string | null };
   } = {}
 ) {
   const session = options.session === undefined ? sessionRow() : options.session;
@@ -352,6 +363,7 @@ function makeHarness(
     } as Env,
     secretsCapEnforcement: options.capEnforcement,
     log,
+    traceSources: options.traceSources,
   });
 
   return {
@@ -412,6 +424,31 @@ describe("UserEnvResolver", () => {
         OPENAI_API_KEY: "sk-user",
         KEEP: "1",
       });
+    });
+  });
+
+  describe("pit trace context", () => {
+    it("adds PIT_TRACE_CONTEXT after merged secrets and drops a user secret of that name", async () => {
+      const h = makeHarness({
+        traceSources: () => ({ callbackContext: null, firstMessage: null }),
+      });
+      h.db.globalSecretRows = await secretRows({ PIT_TRACE_CONTEXT: "forged", KEEP: "1" });
+      const env = await h.resolver.getUserEnvVars();
+      expect(env?.KEEP).toBe("1");
+      expect(JSON.parse(env?.PIT_TRACE_CONTEXT ?? "{}")).toMatchObject({ role: "fixer" });
+    });
+
+    it("spawns without trace env when the D1 read fails, logging no session id", async () => {
+      const h = makeHarness({
+        traceSources: () => ({ callbackContext: null, firstMessage: null }),
+      });
+      h.db.githubReviewFails = true;
+      h.db.globalSecretRows = await secretRows({ KEEP: "1" });
+
+      await expect(h.resolver.getUserEnvVars()).resolves.toEqual({ KEEP: "1" });
+      const warned = h.logs.filter((e) => e.level === "warn" && e.msg.includes("trace context"));
+      expect(warned).toHaveLength(1);
+      expect(JSON.stringify(warned[0])).not.toContain("no such table");
     });
   });
 

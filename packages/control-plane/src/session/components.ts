@@ -375,6 +375,10 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     env,
     secretsCapEnforcement: env.SECRETS_CAP_ENFORCEMENT,
     log,
+    traceSources: () => ({
+      callbackContext: messageRepository.getFirstSlackCallbackContext(),
+      firstMessage: messageRepository.getFirstMessageContent(),
+    }),
   });
 
   const terminalMessageProjection = new SessionTerminalMessageProjection({

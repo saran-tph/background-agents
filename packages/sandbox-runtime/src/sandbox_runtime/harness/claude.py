@@ -356,7 +356,7 @@ class ClaudeHarness:
         kwargs: dict[str, Any] = {
             "cwd": str(self.config.workdir),
             "cli_path": str(self.wrapper_path),
-            "env": harness_env(self.config.config_dir, self.credential),
+            "env": harness_env(self.config.config_dir, self.credential, self.environ),
             "model": upstream_model_id(model),
             "mcp_servers": mcp_servers,
             "allowed_tools": allowed_tools,

@@ -552,6 +552,12 @@ export class MessageRepository {
     return parseStorageRows(result.toArray(), messageCallbackContextRowSchema)[0]?.callback_context ?? null;
   }
 
+  getFirstMessageContent(): string | null {
+    const result = this.sql.exec(`SELECT content FROM messages ORDER BY created_at ASC LIMIT 1`);
+    const row = result.toArray()[0] as { content?: unknown } | undefined;
+    return typeof row?.content === "string" ? row.content : null;
+  }
+
   createMessage(data: CreateMessageData): void {
     this.sql.exec(
       `INSERT INTO messages (

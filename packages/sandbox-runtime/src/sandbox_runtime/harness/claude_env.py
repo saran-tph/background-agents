@@ -27,6 +27,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from .pit_trace import trace_headers
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -205,8 +207,10 @@ def write_clean_env_wrapper(
     return wrapper
 
 
-def harness_env(config_dir: Path, credential: ClaudeCredential) -> dict[str, str]:
-    """``ClaudeAgentOptions.env``: config dir, policy, and the one credential."""
+def harness_env(
+    config_dir: Path, credential: ClaudeCredential, environ: Mapping[str, str] | None = None
+) -> dict[str, str]:
+    """``ClaudeAgentOptions.env``: config dir, policy, trace headers, and the one credential."""
     return {
         CONFIG_DIR_ENV_VAR: str(config_dir),
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
@@ -227,6 +231,7 @@ def harness_env(config_dir: Path, credential: ClaudeCredential) -> dict[str, str
         "OTEL_METRICS_EXPORTER": "none",
         "OTEL_LOGS_EXPORTER": "none",
         "OTEL_TRACES_EXPORTER": "none",
+        **trace_headers(os.environ if environ is None else environ),
         **credential.env,
     }
 

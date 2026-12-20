@@ -40,6 +40,7 @@ import type { Logger } from "../logger";
 import { pitPolicyRefusal } from "../pit/enforcement";
 import { checkPitEnv, parsePitPolicy } from "../pit/policy";
 import { resolvePublicSessionId } from "./public-session-id";
+import { buildTraceContext, PIT_TRACE_CONTEXT_ENV } from "./pit-trace-context";
 import { buildSessionTargetSecretSources } from "./session-target-secrets";
 import type { SessionRepositoryEntry } from "./repository-target";
 import type { SessionCoreRepository } from "./session-core-repository";
@@ -65,6 +66,7 @@ export interface UserEnvResolverDeps {
   secretsCapEnforcement: string | undefined;
   /** The session-scoped logger; the composition root creates it before this class. */
   log: Logger;
+  traceSources?: () => { callbackContext: string | null; firstMessage: string | null };
 }
 
 interface UserEnvContext {
@@ -85,8 +87,10 @@ export class UserEnvResolver {
   private readonly env: Env;
   private readonly secretsCapEnforcement: string | undefined;
   private readonly log: Logger;
+  private readonly traceSources: UserEnvResolverDeps["traceSources"];
 
   constructor(deps: UserEnvResolverDeps) {
+    this.traceSources = deps.traceSources;
     this.db = deps.db;
     this.sessionCoreRepository = deps.sessionCoreRepository;
     this.resolveRepoId = deps.resolveRepoId;
@@ -104,7 +108,40 @@ export class UserEnvResolver {
   async getUserEnvVars(): Promise<Record<string, string> | undefined> {
     const context = await this.loadUserEnvContext();
     if (!context) return undefined;
-    return Object.keys(context.sandboxEnv).length === 0 ? undefined : context.sandboxEnv;
+    const env = { ...context.sandboxEnv, ...(await this.traceEnv()) };
+    return Object.keys(env).length === 0 ? undefined : env;
+  }
+
+  /**
+   * Tracing is observability, never a spawn dependency: a D1 outage or any
+   * other failure here yields no trace env instead of failing the session. The
+   * log line carries no error text, which could quote a bound value.
+   */
+  private async traceEnv(): Promise<Record<string, string>> {
+    try {
+      return await this.buildTraceEnv();
+    } catch {
+      this.log.warn("Skipping trace context: lookup failed");
+      return {};
+    }
+  }
+
+  private async buildTraceEnv(): Promise<Record<string, string>> {
+    const session = this.sessionCoreRepository.getSession();
+    if (!session || !this.traceSources) return {};
+    const sessionId = resolvePublicSessionId(session, this.durableObjectId);
+    const githubReview = await new SessionIndexStore(this.db).isGitHubReview(sessionId);
+    return {
+      [PIT_TRACE_CONTEXT_ENV]: JSON.stringify(
+        buildTraceContext({
+          ...this.traceSources(),
+          githubReview,
+          repoOwner: session.repo_owner,
+          repoName: session.repo_name,
+          branch: session.branch_name,
+        })
+      ),
+    };
   }
 
   /**
