@@ -114,6 +114,7 @@ export const SessionInternalPaths = {
   spawnContext: "/internal/spawn-context",
   activePromptAuthor: "/internal/active-prompt-author",
   slackOrigin: "/internal/slack-origin",
+  outboundSecrets: "/internal/outbound-secrets",
   memoryPromptContext: "/internal/memory-prompt-context",
   childSummary: "/internal/child-summary",
   parentPrompt: "/internal/parent-prompt",

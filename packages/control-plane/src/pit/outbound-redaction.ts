@@ -37,6 +37,7 @@ export function outboundSecretValues(env: object): string[] {
 
 export function redactOutbound(text: string, values: readonly string[]): string {
   let redacted = text;
-  for (const value of values) redacted = redacted.split(value).join(PIT_REDACTED);
+  const longestFirst = [...values].sort((a, b) => b.length - a.length);
+  for (const value of longestFirst) redacted = redacted.split(value).join(PIT_REDACTED);
   return redacted;
 }

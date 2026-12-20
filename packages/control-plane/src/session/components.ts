@@ -840,6 +840,8 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     Date.now()
   );
 
+  const sessionOutboundSecrets = async (): Promise<string[]> =>
+    outboundSecretValues({ ...env, ...(await userEnvResolver.getUserEnvVars()) });
   const prCreationClaims = new PullRequestCreationClaims();
   const pullRequestHandler = new PullRequestHandler(
     sessionCoreRepository,
@@ -869,7 +871,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
         messenger,
         appName: resolveAppName(env),
         pitPolicy: parsePitPolicy(env.PIT_POLICY),
-        outboundSecrets: outboundSecretValues(env),
+        outboundSecrets: await sessionOutboundSecrets(),
         sessionPullRequests: sessionPullRequestStore,
         resolveScmSettings: (repo) => resolveScmSettings(db, repo),
       });
@@ -1017,6 +1019,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     activePromptAuthor: () => childSessionsHandler.getActivePromptAuthor(),
     slackOrigin: () =>
       Response.json({ callbackContext: messageRepository.getFirstSlackCallbackContext() }),
+    outboundSecrets: async () => Response.json({ values: await sessionOutboundSecrets() }),
     memoryPromptContext: (_request, url) =>
       memoryPromptContextHandler.getContext(url.searchParams.get("userId")),
     childSummary: (_request, url) => childSummaryHandler.getChildSummary(url),

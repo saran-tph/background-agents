@@ -110,6 +110,34 @@ interface AuditFields {
   repo: string | null;
 }
 
+/**
+ * The session's own secret values (its user env, merged over the Worker env).
+ * Null when they cannot be read: the caller then refuses to post, so an agent
+ * message can never leave unredacted.
+ */
+async function readSessionOutboundSecrets(
+  env: Env,
+  ctx: RequestContext,
+  sessionId: string,
+  signal: AbortSignal
+): Promise<string[] | null> {
+  try {
+    const response = await withSessionRuntime(env, ctx).sessionRuntime.fetch(
+      sessionId,
+      SessionInternalPaths.outboundSecrets,
+      { signal }
+    );
+    if (!response.ok) return null;
+    const body = (await response.json()) as { values?: unknown };
+    if (!Array.isArray(body.values) || !body.values.every((v) => typeof v === "string")) {
+      return null;
+    }
+    return body.values;
+  } catch {
+    return null;
+  }
+}
+
 async function readSlackOrigin(
   env: Env,
   ctx: RequestContext,
@@ -199,7 +227,18 @@ export async function handleSlackNotify(
     maxLength: RAW_TEXT_INPUT_MAX_LENGTH,
   });
 
-  const postedText = redactOutbound(sanitized.text, outboundSecretValues(env));
+  const sessionSecrets = await readSessionOutboundSecrets(env, ctx, sessionId, request.signal);
+  if (!sessionSecrets) {
+    logDenial(sessionId, ctx, parsed, audit, "feature_unavailable");
+    return failureResponse(
+      "feature_unavailable",
+      "Session secrets could not be read, so the message was not posted."
+    );
+  }
+  const postedText = redactOutbound(sanitized.text, [
+    ...outboundSecretValues(env),
+    ...sessionSecrets,
+  ]);
 
   if (postedText.trim().length === 0) {
     logDenial(sessionId, ctx, parsed, audit, "empty_message_after_sanitization");

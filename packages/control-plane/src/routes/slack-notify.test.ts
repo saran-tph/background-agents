@@ -59,10 +59,21 @@ const PATH = "/sessions/sess-1/slack-notify";
 const PATTERN = /^\/sessions\/(?<id>[^/]+)\/slack-notify$/;
 let handleSlackNotify: typeof SlackNotify.handleSlackNotify;
 
+/** Answers the session runtime's internal reads; any other path is an event write. */
+function sessionRuntimeAnswers(origin: unknown = {}): void {
+  sessionFetchMock.mockImplementation((request: Request) => {
+    const path = new URL(request.url).pathname;
+    if (path.endsWith("/outbound-secrets")) return Response.json({ values: [] });
+    if (path.endsWith("/slack-origin")) return Response.json(origin);
+    return new Response("{}", { status: 200 });
+  });
+}
+
 function sessionEventCalls(): unknown[] {
-  return sessionFetchMock.mock.calls.filter(
-    ([request]) => !new URL((request as Request).url).pathname.endsWith("/slack-origin")
-  );
+  return sessionFetchMock.mock.calls.filter(([request]) => {
+    const path = new URL((request as Request).url).pathname;
+    return !path.endsWith("/slack-origin") && !path.endsWith("/outbound-secrets");
+  });
 }
 
 function createCtx(): RequestContext {
@@ -164,7 +175,7 @@ beforeEach(async () => {
       { id: "C3", name: "archive", isMember: true, isPrivate: false },
     ],
   });
-  sessionFetchMock.mockResolvedValue(new Response("{}", { status: 200 }));
+  sessionRuntimeAnswers();
   vi.stubGlobal("fetch", fetchMock);
   consoleLogSpy = vi.spyOn(console, "log").mockImplementation(() => {});
   consoleWarnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -483,9 +494,9 @@ describe("handleSlackNotify", () => {
     });
 
     it("no thread_ts from the agent: replies in the session's originating thread", async () => {
-      sessionFetchMock.mockResolvedValue(
-        Response.json({ callbackContext: JSON.stringify({ channel: "C1", threadTs: "100.1" }) })
-      );
+      sessionRuntimeAnswers({
+        callbackContext: JSON.stringify({ channel: "C1", threadTs: "100.1" }),
+      });
       const res = await callHandler({ channel: "C1", text: "hello" });
       expect(res.status).toBe(200);
       const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body as string) as {
@@ -848,6 +859,48 @@ describe("handleSlackNotify", () => {
     expect(logEntry?.trigger_source).toBe("agent");
     expect(logEntry?.prompt_author_user_id).toBe("user-99");
     expect(logEntry?.request_reason).toBeNull();
+  });
+
+  it("redacts the session's own secret values from the posted text", async () => {
+    seedActiveSession();
+    integrationStoreMock.getResolvedConfig.mockResolvedValue({
+      enabledRepos: null,
+      settings: { agentNotificationsEnabled: true, mentionsPolicy: "allow" },
+    });
+    const SESSION_SECRET = "sess-secret-9f8e7d6c";
+    sessionFetchMock.mockImplementation((request: Request) => {
+      const path = new URL(request.url).pathname;
+      if (path.endsWith("/outbound-secrets")) {
+        return Response.json({ values: [SESSION_SECRET] });
+      }
+      return new Response("{}", { status: 200 });
+    });
+    mockSlackResponse({ body: { ok: true, channel: "C01ABC", ts: "1.2" } });
+    mockSlackResponse({ body: { ok: true, permalink: "https://x.slack.com/p", channel: "C1" } });
+
+    await callHandler({ channel: "C01ABC", text: `token is ${SESSION_SECRET}` });
+
+    const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body as string) as { text: string };
+    expect(sentBody.text).not.toContain(SESSION_SECRET);
+    expect(sentBody.text).toContain("[redacted]");
+  });
+
+  it("refuses to post when the session's secret values cannot be read", async () => {
+    seedActiveSession();
+    integrationStoreMock.getResolvedConfig.mockResolvedValue({
+      enabledRepos: null,
+      settings: { agentNotificationsEnabled: true, mentionsPolicy: "allow" },
+    });
+    sessionFetchMock.mockImplementation((request: Request) =>
+      new URL(request.url).pathname.endsWith("/outbound-secrets")
+        ? new Response("boom", { status: 500 })
+        : new Response("{}", { status: 200 })
+    );
+
+    const res = await callHandler({ channel: "C01ABC", text: "hi" });
+
+    expect(res.status).toBe(503);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("passes a channel ID without a Slack channel lookup", async () => {
