@@ -860,7 +860,10 @@ class SandboxSupervisor:
             return
         try:
             self._hygiene = build_hygiene_runtime(
-                os.environ, self.log, bridge_pid=self.agent_bridge.pid
+                os.environ,
+                self.log,
+                bridge_pid=self.agent_bridge.pid,
+                harness_pid=getattr(self.harness_process, "pid", None),
             )
         except Exception as error:
             self.log.warn("hygiene.start_failed", exc=error)

@@ -3,6 +3,7 @@ import signal
 
 import pytest
 
+from sandbox_runtime.pit_hygiene.procfs import Proc
 from sandbox_runtime.pit_hygiene.registry import Entry, Registry
 from sandbox_runtime.pit_hygiene.run_cli import main, start, stop_by_name
 
@@ -59,6 +60,47 @@ def test_start_detaches_registers_and_stop_kills(tmp_path):
     _, status = os.waitpid(entry.pid, 0)
     assert os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGTERM
     assert Registry(tmp_path).entries() == []
+
+
+class Snapshot:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def snapshot(self):
+        return self.rows
+
+
+def test_stop_does_not_signal_a_reused_pid(tmp_path):
+    entry = start(
+        ["sleep", "300"], name="sl", port=None, max_minutes=1, hygiene_dir=tmp_path, cap_seconds=900
+    )
+    try:
+        reused = Proc(
+            pid=entry.pid,
+            ppid=1,
+            pgid=entry.pgid,
+            sid=entry.pgid,
+            name="other",
+            cmdline=("other",),
+            started_at=entry.started_at + 60,
+            cpu_seconds=0.0,
+            rss_mib=1.0,
+            listen_ports=frozenset(),
+        )
+        assert stop_by_name(
+            "sl", hygiene_dir=tmp_path, term_grace_seconds=1, source=Snapshot({entry.pid: reused})
+        )
+        assert os.waitpid(entry.pid, os.WNOHANG) == (0, 0)
+        assert Registry(tmp_path).entries() == []
+    finally:
+        os.killpg(entry.pgid, signal.SIGKILL)
+        os.waitpid(entry.pid, 0)
+
+
+def test_registry_files_are_private_and_refuse_symlinks(tmp_path):
+    (tmp_path / "registry.jsonl").symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(OSError):
+        Registry(tmp_path).entries()
 
 
 def test_max_minutes_is_clamped_to_the_cap(tmp_path):

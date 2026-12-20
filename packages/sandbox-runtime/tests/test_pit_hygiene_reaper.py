@@ -1,5 +1,7 @@
 from dataclasses import replace
 
+import pytest
+
 from sandbox_runtime.pit_hygiene.config import HygieneConfig
 from sandbox_runtime.pit_hygiene.procfs import Proc
 from sandbox_runtime.pit_hygiene.reaper import Context, decide, inactivity_reason
@@ -100,7 +102,7 @@ def test_tick_spares_a_registered_process_inside_its_lifetime():
                 port=5173,
                 pid=20,
                 pgid=20,
-                started_at=NOW - 100,
+                started_at=NOW - 700,
                 max_lifetime_seconds=900,
                 command="vite",
             ),
@@ -118,13 +120,14 @@ def test_tick_kills_a_registered_process_past_its_lifetime():
                 port=5173,
                 pid=20,
                 pgid=20,
-                started_at=NOW - 901,
-                max_lifetime_seconds=900,
+                started_at=NOW - 700,
+                max_lifetime_seconds=600,
                 command="vite",
             ),
         ),
     )
-    assert 20 in killed_pids(decide(fake_sandbox(), HygieneConfig(), ctx, mode="tick"))
+    kills = decide(fake_sandbox(), HygieneConfig(), ctx, mode="tick")
+    assert next(k for k in kills if 20 in k.pids).reason == "lifetime_exceeded:web"
 
 
 def test_workerd_dies_with_its_wrangler_group():
@@ -159,12 +162,75 @@ def test_memory_budget_kills_the_largest_group():
 
 def test_cpu_breach_kills_the_top_cpu_group():
     rows = fake_sandbox()
-    rows[41] = p(41, 12, "node", ["node", "spin"], started=NOW - 200, cpu=900.0)
-    ctx = replace(CTX, baseline=frozenset(rows) - {41}, cpu_rate_cores=3.0, cpu_over_seconds=61.0)
-    kills = decide(
-        rows, HygieneConfig(agent_cpu_cores=1.5, cpu_breach_seconds=60), ctx, mode="tick"
+    rows[41] = p(41, 1, "node", ["node", "spin"], started=NOW - 200, cpu=900.0)
+    rows[42] = p(42, 12, "node", ["node", "build"], started=NOW - 200, cpu=5000.0)
+    ctx = replace(
+        CTX,
+        baseline=frozenset(rows) - {41, 42},
+        cpu_rate_cores=3.0,
+        cpu_over_seconds=61.0,
     )
-    assert 41 in killed_pids(kills, "PROCESS_BUDGET_EXCEEDED")
+    cfg = HygieneConfig(agent_cpu_cores=1.5, cpu_breach_seconds=60, reap_grace_seconds=600)
+    kills = decide(rows, cfg, ctx, mode="tick")
+    assert killed_pids(kills, "PROCESS_BUDGET_EXCEEDED") == {41}
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        ["node", "/workspace/leak.js", "--note=mcp"],
+        ["node", "server.js", "code-server"],
+        ["python", "-m", "http.server", "sandbox_runtime.bridge", "pit-run", "ttyd"],
+        ["/tmp/mcp-server", "--port", "9000"],
+    ],
+)
+def test_allowlisted_words_in_argv_do_not_protect_a_leak(cmd):
+    rows = fake_sandbox()
+    rows[50] = p(50, 1, "node", cmd, started=NOW - 700, ports=(9000,))
+    assert 50 in killed_pids(decide(rows, HygieneConfig(), CTX, mode="task_end"))
+
+
+def test_a_service_name_only_protects_a_direct_child_of_the_supervisor():
+    rows = fake_sandbox()
+    rows[51] = p(51, 1, "Xvfb", ["Xvfb", ":99"], started=NOW - 700, ports=(6099,))
+    rows[52] = p(52, 10, "Xvfb", ["Xvfb", ":98"], started=NOW - 700, ports=(6098,))
+    rows[53] = p(53, 52, "fluxbox", ["fluxbox"], started=NOW - 700, ports=(6097,))
+    killed = killed_pids(decide(rows, HygieneConfig(), CTX, mode="task_end"))
+    assert 51 in killed and not killed & {52, 53}
+
+
+def test_the_real_exe_wins_over_a_spoofed_argv0():
+    rows = fake_sandbox()
+    rows[54] = replace(
+        p(54, 1, "node", ["/usr/bin/git", "serve"], started=NOW - 700, ports=(7000,)),
+        exe="/usr/bin/node",
+    )
+    assert 54 in killed_pids(decide(rows, HygieneConfig(), CTX, mode="task_end"))
+
+
+def test_the_harness_mcp_server_is_protected_by_parent_and_module():
+    rows = fake_sandbox()
+    mcp = ["python3", "-m", "sandbox_runtime.harness.oi_mcp_server", "--session-id", "s"]
+    rows[55] = p(55, 12, "python3", mcp, started=NOW - 700, ports=(7001,))
+    rows[56] = p(56, 1, "python3", mcp, started=NOW - 700, ports=(7002,))
+    killed = killed_pids(decide(rows, HygieneConfig(), CTX, mode="task_end"))
+    assert 55 not in killed and 56 in killed
+
+
+def test_a_registry_entry_for_a_reused_pid_is_not_trusted():
+    entry = Entry(
+        name="web",
+        port=5173,
+        pid=20,
+        pgid=20,
+        started_at=NOW - 5000,
+        max_lifetime_seconds=900,
+        command="vite",
+    )
+    ctx = replace(CTX, registry=(entry,))
+    rows = fake_sandbox()
+    rows[20] = p(20, 12, "node", ["node", "build"], started=NOW - 700)
+    assert 20 not in killed_pids(decide(rows, HygieneConfig(), ctx, mode="tick"))
 
 
 def test_never_kills_itself_or_its_children():

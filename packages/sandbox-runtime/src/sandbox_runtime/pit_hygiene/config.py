@@ -31,17 +31,13 @@ BROWSER_PATTERNS = (
     r"agent-browser",
 )
 ALLOW_EXECUTABLES = (r"git(-.*)?", r"ssh", r"gh")
-ALLOW_COMMAND_PATTERNS = (
-    r"mcp",
-    r"oi_mcp_server",
-    r"pit-run",
-    r"pit_hygiene",
-    r"sandbox_runtime\.",
+SERVICE_EXECUTABLES = (
     r"code-server",
-    r"\bttyd\b",
-    r"\b(Xvfb|x11vnc|websockify|fluxbox|openbox)\b",
-    r"\b(dockerd|containerd)\b",
+    r"ttyd",
+    r"Xvfb|x11vnc|websockify|fluxbox|openbox|novnc_proxy",
+    r"dockerd|containerd",
 )
+HARNESS_MODULES = ("sandbox_runtime.harness.oi_mcp_server",)
 
 
 @dataclass(frozen=True)
@@ -62,7 +58,9 @@ class HygieneConfig:
     dev_server_patterns: tuple[str, ...] = field(default=DEV_SERVER_PATTERNS)
     browser_patterns: tuple[str, ...] = field(default=BROWSER_PATTERNS)
     allow_executables: tuple[str, ...] = field(default=ALLOW_EXECUTABLES)
-    allow_command_patterns: tuple[str, ...] = field(default=ALLOW_COMMAND_PATTERNS)
+    service_executables: tuple[str, ...] = field(default=SERVICE_EXECUTABLES)
+    harness_modules: tuple[str, ...] = field(default=HARNESS_MODULES)
+    activity_cpu_seconds: float = 1.0
 
 
 _INT_KEYS = {

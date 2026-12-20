@@ -2,20 +2,25 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from .audit import AuditLog
 from .config import HygieneConfig, load_config
+from .private import create_once, read_private, secure_dir, write_private
 from .procfs import ProcfsSource
 from .reaper import Mode, Reaper, inactivity_reason
 from .run_cli import DEFAULT_HYGIENE_DIR
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Mapping
+
+MAX_FORWARDED_PER_CALL = 20
+MAX_AUDIT_LINE_BYTES = 4096
 
 
 @dataclass(frozen=True)
@@ -26,23 +31,36 @@ class Activity:
     stop_requested_at: float | None = None
 
 
+def _time(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and v >= 0
+
+
+def parse_activity(raw: Any) -> Activity | None:
+    if not isinstance(raw, dict) or set(raw) - set(Activity.__dataclass_fields__):
+        return None
+    hb, act, seq = raw.get("heartbeat_at"), raw.get("activity_at"), raw.get("task_end_seq")
+    stop = raw.get("stop_requested_at")
+    if not (_time(hb) and _time(act)) or not (stop is None or _time(stop)):
+        return None
+    if not isinstance(seq, int) or isinstance(seq, bool) or seq < 0:
+        return None
+    return Activity(float(hb), float(act), seq, None if stop is None else float(stop))
+
+
 class ActivityFile:
     def __init__(self, directory: Path, clock: Callable[[], float] = time.time) -> None:
-        self._dir = Path(directory)
-        self._dir.mkdir(parents=True, exist_ok=True)
+        self._dir = secure_dir(directory)
         self._file = self._dir / "activity.json"
         self._clock = clock
 
     def read(self) -> Activity | None:
         try:
-            return Activity(**json.loads(self._file.read_text()))
-        except (OSError, ValueError, TypeError):
+            return parse_activity(json.loads(read_private(self._file, limit=4096)))
+        except (OSError, ValueError):
             return None
 
     def _write(self, activity: Activity) -> None:
-        tmp = self._file.with_name(f"activity.{os.getpid()}.tmp")
-        tmp.write_text(json.dumps(asdict(activity)))
-        tmp.replace(self._file)
+        write_private(self._file, json.dumps(asdict(activity)))
 
     def _current(self) -> Activity:
         now = self._clock()
@@ -66,33 +84,63 @@ class ActivityFile:
         self._write(Activity(cur.heartbeat_at, cur.activity_at, cur.task_end_seq, self._clock()))
 
 
+def session_started_at(directory: Path, now: float) -> float:
+    path = secure_dir(directory) / "session.json"
+    if create_once(path, json.dumps({"started_at": now})):
+        return now
+    try:
+        value = json.loads(read_private(path, limit=256))["started_at"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return now
+    return float(value) if _time(value) and value <= now else now
+
+
 class AuditForwarder:
     def __init__(self, directory: Path) -> None:
         self._file = Path(directory) / "audit.jsonl"
         self._offset = 0
+        self._dropped = 0
 
-    def pending_events(self) -> list[dict[str, Any]]:
+    def _drain(self) -> list[str]:
         try:
-            with open(self._file) as fh:
-                fh.seek(self._offset)
-                chunk = fh.read()
+            chunk = read_private(self._file, offset=self._offset).decode(errors="replace")
         except OSError:
             return []
         complete, _, _ = chunk.rpartition("\n")
         if not complete:
             return []
         self._offset += len(complete.encode()) + 1
-        out = []
-        for line in complete.splitlines():
-            try:
-                out.append(AuditLog.event(json.loads(line)))
-            except (ValueError, KeyError, TypeError):
+        return complete.splitlines()
+
+    def pending_events(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for line in self._drain():
+            record = None
+            if len(line) <= MAX_AUDIT_LINE_BYTES:
+                try:
+                    record = AuditLog.validate(json.loads(line))
+                except ValueError:
+                    record = None
+            if record is None or len(out) >= MAX_FORWARDED_PER_CALL:
+                self._dropped += 1
                 continue
+            out.append(AuditLog.event(record))
+        if self._dropped and len(out) < MAX_FORWARDED_PER_CALL:
+            out.append(
+                {
+                    "type": "warning",
+                    "scope": "pit_process",
+                    "message": f"PIT_AUDIT_DROPPED: {self._dropped} audit lines rejected",
+                    "detail": {"dropped": self._dropped, "source": "unverified"},
+                }
+            )
+            self._dropped = 0
         return out
 
 
 class Sweeper(Protocol):
     config: HygieneConfig
+    work_cpu_seconds: float | None
 
     def sweep(self, mode: Mode) -> list[dict[str, Any]]: ...
 
@@ -105,6 +153,7 @@ class HygieneRuntime:
         activity: ActivityFile,
         audit: AuditLog,
         log: Any,
+        started_at: float | None = None,
         clock: Callable[[], float] = time.time,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
@@ -114,8 +163,10 @@ class HygieneRuntime:
         self.log = log
         self._clock = clock
         self._sleep = sleep
-        self._started_at = clock()
+        start = clock() if started_at is None else started_at
+        self._good = Activity(heartbeat_at=start, activity_at=start, task_end_seq=0)
         self._task_end_seq = 0
+        self._work_cpu: float | None = None
 
     @property
     def config(self) -> HygieneConfig:
@@ -127,14 +178,40 @@ class HygieneRuntime:
         except Exception as error:
             self.log.warn("hygiene.reaper_failed", exc=error, mode=mode)
 
+    def _accept(self, now: float) -> Activity:
+        raw = self._activity.read()
+        good = self._good
+        if raw is None:
+            return good
+
+        def advance(old: float, new: float) -> float:
+            return new if old <= new <= now else old
+
+        self._good = Activity(
+            heartbeat_at=advance(good.heartbeat_at, raw.heartbeat_at),
+            activity_at=advance(good.activity_at, raw.activity_at),
+            task_end_seq=max(good.task_end_seq, raw.task_end_seq),
+        )
+        return self._good
+
+    def _note_work(self, now: float) -> None:
+        cpu = self._reaper.work_cpu_seconds
+        if cpu is None:
+            return
+        prev, self._work_cpu = self._work_cpu, cpu
+        if prev is not None and cpu - prev >= self.config.activity_cpu_seconds:
+            self._good = replace(self._good, activity_at=max(self._good.activity_at, now))
+
     async def step(self) -> str | None:
         now = self._clock()
-        act = self._activity.read() or _fresh(self._started_at)
+        act = self._accept(now)
         if act.task_end_seq > self._task_end_seq:
             self._task_end_seq = act.task_end_seq
             if self.config.kill_on_task_end:
                 await self._sweep("task_end")
         await self._sweep("tick")
+        self._note_work(now)
+        act = self._good
         return inactivity_reason(
             now, last_heartbeat=act.heartbeat_at, last_activity=act.activity_at, cfg=self.config
         )
@@ -179,28 +256,41 @@ class HygieneRuntime:
         await self._sweep("task_end")
 
 
-def _fresh(at: float) -> Activity:
-    return Activity(heartbeat_at=at, activity_at=at, task_end_seq=0)
-
-
 def hygiene_dir(env: Mapping[str, str]) -> Path:
     return Path(env.get("PIT_HYGIENE_DIR", DEFAULT_HYGIENE_DIR))
 
 
 def build_runtime(
-    env: Mapping[str, str], log: Any, *, bridge_pid: Callable[[], int]
+    env: Mapping[str, str],
+    log: Any,
+    *,
+    bridge_pid: Callable[[], int],
+    harness_pid: Callable[[], int] | None = None,
 ) -> HygieneRuntime:
-    directory = hygiene_dir(env)
+    directory = secure_dir(hygiene_dir(env))
     source = ProcfsSource()
     audit = AuditLog(directory, sandbox_id=env.get("SANDBOX_ID", ""))
+    table = source.snapshot()
+    supervisor = os.getpid()
+    agent = {bridge_pid(), harness_pid() if harness_pid else 0}
+    services = frozenset(
+        pid for pid, p in table.items() if p.ppid == supervisor and pid not in agent
+    )
     reaper = Reaper(
         source=source,
         config=load_config(env),
         audit=audit,
-        supervisor_pid=os.getpid(),
+        supervisor_pid=supervisor,
         bridge_pid=bridge_pid,
-        service_pids=frozenset(),
-        baseline=frozenset(source.snapshot()),
+        harness_pid=harness_pid,
+        service_pids=services,
+        baseline=frozenset(table),
         hygiene_dir=directory,
     )
-    return HygieneRuntime(reaper=reaper, activity=ActivityFile(directory), audit=audit, log=log)
+    return HygieneRuntime(
+        reaper=reaper,
+        activity=ActivityFile(directory),
+        audit=audit,
+        log=log,
+        started_at=session_started_at(directory, time.time()),
+    )

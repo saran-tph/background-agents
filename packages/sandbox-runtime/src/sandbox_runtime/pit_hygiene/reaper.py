@@ -3,7 +3,7 @@ from __future__ import annotations
 import os
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from .procfs import Proc, ProcSource, tree_descendants
@@ -61,10 +61,37 @@ def _matches(patterns: tuple[str, ...], proc: Proc) -> bool:
 
 
 def _allowed(cfg: HygieneConfig, proc: Proc) -> bool:
-    exe = proc.cmdline[0].rsplit("/", 1)[-1] if proc.cmdline else proc.name
-    return any(re.fullmatch(pat, exe) for pat in cfg.allow_executables) or _matches(
-        cfg.allow_command_patterns, proc
+    return any(re.fullmatch(pat, proc.exe_name) for pat in cfg.allow_executables)
+
+
+def _service_name(cfg: HygieneConfig, proc: Proc) -> bool:
+    names = {proc.exe_name, proc.cmdline[0].rsplit("/", 1)[-1] if proc.cmdline else proc.name}
+    return any(re.fullmatch(pat, n) for pat in cfg.service_executables for n in names)
+
+
+def _harness_module(cfg: HygieneConfig, proc: Proc, ctx: Context) -> bool:
+    return (
+        proc.ppid == ctx.harness_pid
+        and proc.exe_name.startswith("python")
+        and len(proc.cmdline) >= 3
+        and proc.cmdline[1] == "-m"
+        and proc.cmdline[2] in cfg.harness_modules
     )
+
+
+def service_roots(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context) -> set[int]:
+    agent = {ctx.bridge_pid, ctx.harness_pid}
+    roots = {pid for pid in ctx.service_pids if pid in table and pid not in agent}
+    roots.update(
+        pid
+        for pid, proc in table.items()
+        if proc.ppid == ctx.supervisor_pid and pid not in agent and _service_name(cfg, proc)
+    )
+    return roots
+
+
+def _registered(table: dict[int, Proc], ctx: Context) -> dict[int, Entry]:
+    return {e.pid: e for e in ctx.registry if e.pid in table and e.matches(table[e.pid])}
 
 
 def _ancestors(table: dict[int, Proc], pid: int) -> list[int]:
@@ -79,10 +106,12 @@ def _ancestors(table: dict[int, Proc], pid: int) -> list[int]:
 def _protected(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context) -> set[int]:
     keep = {1, ctx.supervisor_pid, ctx.bridge_pid, ctx.harness_pid, ctx.own_pid, *ctx.baseline}
     keep.update(_ancestors(table, ctx.supervisor_pid))
-    for pid in ctx.service_pids:
+    for pid in service_roots(table, cfg, ctx):
         keep.add(pid)
         keep |= tree_descendants(table, pid)
-    keep.update(pid for pid, proc in table.items() if _allowed(cfg, proc))
+    keep.update(
+        pid for pid, proc in table.items() if _allowed(cfg, proc) or _harness_module(cfg, proc, ctx)
+    )
     return keep
 
 
@@ -97,7 +126,7 @@ def _oldest_first(groups: list[list[Proc]]) -> list[list[Proc]]:
 def _tick(
     table: dict[int, Proc], zone: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mark
 ) -> None:
-    registered = {e.pid: e for e in ctx.registry}
+    registered = _registered(table, ctx)
     chosen: set[int] = set()
 
     def pick(pid: int, reason: str, code: str) -> None:
@@ -146,7 +175,9 @@ def _tick(
         for m in max(remaining, key=lambda g: sum(m.rss_mib for m in g)):
             pick(m.pid, "memory_budget", BUDGET)
 
-    remaining = live_groups()
+    remaining = [
+        g for g in live_groups() if any(_is_orphan(table, m.pid, ctx.harness_pid) for m in g)
+    ]
     cpu_breach = (
         ctx.cpu_rate_cores > cfg.agent_cpu_cores and ctx.cpu_over_seconds >= cfg.cpu_breach_seconds
     )
@@ -158,7 +189,7 @@ def _tick(
 def _task_end(
     table: dict[int, Proc], zone: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mark
 ) -> None:
-    registered = {e.pid for e in ctx.registry}
+    registered = _registered(table, ctx)
     for pid, pr in zone.items():
         if (
             pid in registered
@@ -215,6 +246,7 @@ class Reaper:
         service_pids: frozenset[int],
         baseline: frozenset[int],
         hygiene_dir: Path,
+        harness_pid: Callable[[], int] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self.config = config
@@ -222,15 +254,17 @@ class Reaper:
         self._audit = audit
         self._supervisor_pid = supervisor_pid
         self._bridge_pid = bridge_pid
+        self._harness_pid = harness_pid or bridge_pid
         self._service_pids = service_pids
         self.baseline = baseline
         self._registry = Registry(hygiene_dir)
         self._clock = clock
         self._prev: tuple[float, float] | None = None
         self._over_since: float | None = None
+        self.work_cpu_seconds: float | None = None
 
-    def _cpu(self, table: dict[int, Proc], now: float) -> tuple[float, float]:
-        total = sum(p.cpu_seconds for pid, p in table.items() if pid not in self.baseline)
+    def _cpu(self, background: list[Proc], now: float) -> tuple[float, float]:
+        total = sum(p.cpu_seconds for p in background)
         prev, self._prev = self._prev, (now, total)
         if prev is None or now <= prev[0]:
             return 0.0, 0.0
@@ -245,20 +279,33 @@ class Reaper:
     def sweep(self, mode: Mode) -> list[dict[str, Any]]:
         table = self._source.snapshot()
         now = self._clock()
-        rate, over = self._cpu(table, now)
         bridge = self._bridge_pid()
+        harness = self._harness_pid() or bridge
+        entries = self._registry.entries()
         ctx = Context(
             supervisor_pid=self._supervisor_pid,
             bridge_pid=bridge,
-            harness_pid=bridge,
+            harness_pid=harness,
             service_pids=self._service_pids,
             baseline=self.baseline,
-            registry=tuple(self._registry.entries()),
+            registry=tuple(entries),
             now=now,
-            cpu_rate_cores=rate,
-            cpu_over_seconds=over,
+            cpu_rate_cores=0.0,
+            cpu_over_seconds=0.0,
             own_pid=os.getpid(),
         )
+        stale = {e.pid for e in entries if e.pid not in table or not e.matches(table[e.pid])}
+        if stale:
+            self._registry.remove_pids(stale)
+        self.work_cpu_seconds = sum(
+            table[p].cpu_seconds for p in tree_descendants(table, harness) if p in table
+        )
+        keep = _protected(table, self.config, ctx)
+        background = [
+            p for pid, p in table.items() if pid not in keep and _is_orphan(table, pid, harness)
+        ]
+        rate, over = self._cpu(background, now)
+        ctx = replace(ctx, cpu_rate_cores=rate, cpu_over_seconds=over)
         records: list[dict[str, Any]] = []
         for kill in decide(table, self.config, ctx, mode):
             steps = terminate(

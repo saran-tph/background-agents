@@ -99,7 +99,7 @@ def test_sweep_signals_the_group_and_audits_without_arguments(tmp_path):
 def test_event_wraps_the_record_as_a_pit_process_warning():
     event = AuditLog.event({"code": "PROCESS_REAPED", "reason": "orphan"})
     assert event["type"] == "warning" and event["scope"] == "pit_process"
-    assert event["message"] == "PROCESS_REAPED: orphan"
+    assert event["message"] == "PROCESS_REAPED: orphan (unverified source)"
 
 
 @linux_only

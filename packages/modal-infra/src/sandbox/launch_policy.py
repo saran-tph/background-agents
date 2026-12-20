@@ -31,6 +31,7 @@ MODAL_DEFAULT_CPU_CORES = 0.125
 MODAL_DEFAULT_MEMORY_MIB = 128
 PIT_DEFAULT_CPU_LIMIT_CORES = 2.0
 PIT_DEFAULT_MEMORY_LIMIT_MIB = 4096
+PIT_HYGIENE_MAX_SECONDS = 3600
 MAX_RESOURCE_UINT32 = (1 << 32) - 1
 
 
@@ -142,6 +143,8 @@ def apply_pit_caps(launch: ModalLaunch, env: Mapping[str, str]) -> ModalLaunch:
 
 def effective_timeout_kwargs(requested_seconds: int, env: Mapping[str, str]) -> dict[str, int]:
     cap = _positive(env, "PIT_SANDBOX_MAX_SECONDS", int)
+    if "PIT_HYGIENE" in env:
+        cap = min(cap or PIT_HYGIENE_MAX_SECONDS, PIT_HYGIENE_MAX_SECONDS)
     out = {"timeout": requested_seconds if cap is None else int(min(requested_seconds, cap))}
     idle = _positive(env, "PIT_SANDBOX_IDLE_TIMEOUT_SECONDS", int)
     if idle is not None:

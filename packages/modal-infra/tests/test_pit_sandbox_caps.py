@@ -44,3 +44,11 @@ def test_ttl_is_capped_and_idle_is_optional():
     both = {"PIT_SANDBOX_MAX_SECONDS": "3600", "PIT_SANDBOX_IDLE_TIMEOUT_SECONDS": "1800"}
     assert effective_timeout_kwargs(7200, both) == {"timeout": 3600, "idle_timeout": 1800}
     assert effective_timeout_kwargs(7200, {"PIT_SANDBOX_MAX_SECONDS": "x"}) == {"timeout": 7200}
+
+
+def test_hygiene_always_keeps_the_hard_ttl_backstop():
+    assert effective_timeout_kwargs(7200, {"PIT_HYGIENE": "{}"}) == {"timeout": 3600}
+    raised = {"PIT_HYGIENE": "{}", "PIT_SANDBOX_MAX_SECONDS": "86400"}
+    assert effective_timeout_kwargs(7200, raised) == {"timeout": 3600}
+    lowered = {"PIT_HYGIENE": "{}", "PIT_SANDBOX_MAX_SECONDS": "1800"}
+    assert effective_timeout_kwargs(7200, lowered) == {"timeout": 1800}

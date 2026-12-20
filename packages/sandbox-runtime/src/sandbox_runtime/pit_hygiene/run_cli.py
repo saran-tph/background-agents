@@ -10,6 +10,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .config import load_config
+from .private import open_private, secure_dir
+from .procfs import ProcfsSource, ProcSource
 from .registry import Entry, Registry
 from .signals import terminate
 
@@ -30,12 +32,14 @@ def start(
     cap_seconds: int,
 ) -> Entry:
     seconds = cap_seconds if max_minutes is None else min(max_minutes * 60, cap_seconds)
-    logs = Path(hygiene_dir) / "logs"
-    logs.mkdir(parents=True, exist_ok=True)
-    with open(logs / f"{name}.log", "ab") as out:
+    logs = secure_dir(Path(hygiene_dir) / "logs")
+    fd = open_private(logs / f"{Path(name).name}.log", os.O_WRONLY | os.O_APPEND | os.O_CREAT)
+    try:
         proc = subprocess.Popen(
-            command, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True
+            command, stdin=subprocess.DEVNULL, stdout=fd, stderr=fd, start_new_session=True
         )
+    finally:
+        os.close(fd)
     entry = Entry(
         name=name,
         port=port,
@@ -49,11 +53,32 @@ def start(
     return entry
 
 
-def stop_by_name(name: str, *, hygiene_dir: Path, term_grace_seconds: float) -> bool:
+def _same_process(entry: Entry, source: ProcSource | None) -> bool:
+    if source is None:
+        try:
+            return os.getpgid(entry.pid) == entry.pgid
+        except ProcessLookupError:
+            return False
+    proc = source.snapshot().get(entry.pid)
+    return proc is not None and entry.matches(proc)
+
+
+def _default_source() -> ProcSource | None:
+    return ProcfsSource() if Path("/proc/self/stat").exists() else None
+
+
+def stop_by_name(
+    name: str,
+    *,
+    hygiene_dir: Path,
+    term_grace_seconds: float,
+    source: ProcSource | None = None,
+) -> bool:
     reg = Registry(hygiene_dir)
     for e in reg.entries():
         if e.name == name:
-            terminate([e.pid], pgid=e.pgid, term_grace_seconds=term_grace_seconds)
+            if _same_process(e, source or _default_source()):
+                terminate([e.pid], pgid=e.pgid, term_grace_seconds=term_grace_seconds)
             reg.remove(name)
             return True
     return False

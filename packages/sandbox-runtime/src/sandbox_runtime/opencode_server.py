@@ -136,6 +136,10 @@ class OpenCodeServer:
         # The bridge is spawned later from this process's environment.
         self._password = ensure_server_password(os.environ if environ is None else environ)
 
+    def pid(self) -> int:
+        process = self._opencode_process
+        return process.pid if process and process.returncode is None else 0
+
     def _assemble_workspace_opencode(self, repositories: Sequence[RepoEntry]) -> None:
         """Merge member repos' .opencode/ into the workspace root (multi-repo only).
 

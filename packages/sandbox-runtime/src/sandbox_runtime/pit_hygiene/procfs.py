@@ -34,6 +34,12 @@ class Proc:
     cpu_seconds: float
     rss_mib: float
     listen_ports: frozenset[int]
+    exe: str = ""
+
+    @property
+    def exe_name(self) -> str:
+        path = self.exe or (self.cmdline[0] if self.cmdline else self.name)
+        return path.removesuffix(" (deleted)").rsplit("/", 1)[-1]
 
 
 class ProcSource(Protocol):
@@ -113,7 +119,12 @@ class ProcfsSource:
                 rss_pages = int((entry / "statm").read_text().split()[1])
             except (OSError, ValueError, IndexError):
                 continue
+            try:
+                exe = str((entry / "exe").readlink())
+            except OSError:
+                exe = ""
             out[st.pid] = Proc(
+                exe=exe,
                 pid=st.pid,
                 ppid=st.ppid,
                 pgid=st.pgid,
