@@ -25,6 +25,7 @@ ACTIVITY_FD_ENV = "PIT_ACTIVITY_FD"
 MAX_ACTIVITY_LINE_BYTES = 256
 MAX_ACTIVITY_DRAIN_BYTES = 1 << 20
 _ACTIVITY_KEYS = frozenset({"heartbeat_at", "activity_at", "task_end_seq"})
+HYGIENE_WARN_INTERVAL_SECONDS = 30.0
 
 
 @dataclass(frozen=True)

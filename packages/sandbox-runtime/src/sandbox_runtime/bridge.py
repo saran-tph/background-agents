@@ -67,7 +67,12 @@ from .harness import (
     parse_harness_id,
 )
 from .log_config import configure_logging, get_logger
-from .pit_hygiene.runtime import AuditForwarder, activity_writer, hygiene_dir
+from .pit_hygiene.runtime import (
+    HYGIENE_WARN_INTERVAL_SECONDS,
+    AuditForwarder,
+    activity_writer,
+    hygiene_dir,
+)
 from .prompt_budgets import resolve_prompt_limits
 from .push_operation import PushOperation, PushRejected, PushRequest
 from .reconnect_backoff import HEARTBEAT_INTERVAL_SECONDS, ReconnectBackoff
@@ -158,6 +163,7 @@ class AgentBridge:
         self.auth_token = auth_token
         self.opencode_port = opencode_port
         self._hygiene_activity = activity_writer(os.environ)
+        self._hygiene_warned_at = float("-inf")
         self._hygiene_audit = AuditForwarder(hygiene_dir(os.environ))
 
         # Logger
@@ -682,7 +688,10 @@ class AgentBridge:
         try:
             self._hygiene_activity.observe(event)
         except OSError as error:
-            self.log.warn("hygiene.activity_write_failed", exc=error)
+            now = time.monotonic()
+            if now - self._hygiene_warned_at >= HYGIENE_WARN_INTERVAL_SECONDS:
+                self._hygiene_warned_at = now
+                self.log.warn("hygiene.activity_write_failed", exc=error)
         return await self.event_forwarder.send(event)
 
     async def _handle_command(self, cmd: dict[str, Any]) -> asyncio.Task[None] | None:
