@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 
 import pytest
@@ -6,7 +7,8 @@ import pytest
 from sandbox_runtime.pit_hygiene.audit import AuditLog
 from sandbox_runtime.pit_hygiene.config import HygieneConfig
 from sandbox_runtime.pit_hygiene.runtime import (
-    ActivityFile,
+    ActivityReader,
+    ActivityWriter,
     AuditForwarder,
     HygieneRuntime,
     session_started_at,
@@ -53,17 +55,23 @@ async def no_sleep(_seconds):
 def make(tmp_path, cfg=None, fail=False, clock=None, started_at=None):
     clock = clock or Clock()
     reaper = FakeReaper(cfg or HygieneConfig(reap_interval_seconds=0.01), fail=fail)
-    activity = ActivityFile(tmp_path, clock=clock)
+    read_fd, write_fd = os.pipe()
+    os.set_blocking(read_fd, False)
+    writer = ActivityWriter(write_fd, clock=clock)
     runtime = HygieneRuntime(
         reaper=reaper,
-        activity=activity,
+        activity=ActivityReader(read_fd),
         audit=AuditLog(tmp_path, sandbox_id="t"),
         log=Log(),
         started_at=started_at,
         clock=clock,
         sleep=no_sleep,
     )
-    return runtime, reaper, activity, clock
+    return runtime, reaper, writer, clock
+
+
+def inject(writer, text):
+    os.write(writer.fd, (text + "\n").encode())
 
 
 async def test_tick_loop_runs_until_shutdown(tmp_path):
@@ -111,7 +119,6 @@ async def test_inactivity_ends_the_session_with_the_graceful_ladder(tmp_path):
     stop = asyncio.Event()
     await asyncio.wait_for(runtime.run(stop), 1)
     assert stop.is_set()
-    assert activity.read().stop_requested_at is not None
     assert reaper.calls[-1] == "task_end"
     steps = [e["detail"]["steps"][0] for e in AuditForwarder(tmp_path).pending_events()]
     assert steps == ["stop_requested", "terminate_processes", "close_sandbox"]
@@ -124,36 +131,38 @@ async def test_heartbeats_alone_do_not_count_as_activity(tmp_path):
     clock.now += 50
     activity.observe({"type": "heartbeat"})
     activity.observe({"type": "warning", "scope": "pit_process"})
-    act = activity.read()
-    assert act.activity_at == 1000.0 and act.heartbeat_at == 1050.0
+    assert activity.state.activity_at == 1000.0 and activity.state.heartbeat_at == 1050.0
 
 
 FUTURE = '{"heartbeat_at": 99999999999, "activity_at": 99999999999, "task_end_seq": 0}'
 
 
-def plant(tmp_path, text, mode=0o600):
-    path = tmp_path / "activity.json"
-    path.unlink(missing_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT, mode)
-    os.write(fd, text.encode())
-    os.close(fd)
-    path.chmod(mode)
-
-
-@pytest.mark.parametrize("mode", [0o600, 0o644])
-async def test_pinned_future_timestamps_do_not_keep_an_idle_session_alive(tmp_path, mode):
-    runtime, _, _, clock = make(tmp_path)
-    plant(tmp_path, FUTURE, mode)
+async def test_pinned_future_timestamps_do_not_keep_an_idle_session_alive(tmp_path):
+    runtime, _, writer, clock = make(tmp_path)
+    inject(writer, FUTURE)
     assert await runtime.step() is None
     clock.now += 901
-    plant(tmp_path, FUTURE, mode)
+    inject(writer, FUTURE)
     assert await runtime.step() == "no_heartbeat"
 
 
+async def test_agent_written_activity_json_cannot_keep_a_dead_session_alive(tmp_path):
+    runtime, _, _, clock = make(tmp_path)
+    reason = None
+    for _ in range(40):
+        clock.now += 30
+        forged = {"heartbeat_at": clock.now, "activity_at": clock.now, "task_end_seq": 0}
+        (tmp_path / "activity.json").write_text(json.dumps(forged))
+        reason = await runtime.step()
+        if reason is not None:
+            break
+    assert reason == "no_heartbeat"
+
+
 async def test_timestamps_before_the_session_start_are_ignored(tmp_path):
-    runtime, _, _, clock = make(tmp_path, started_at=1000.0)
+    runtime, _, writer, clock = make(tmp_path, started_at=1000.0)
     clock.now += 500
-    plant(tmp_path, '{"heartbeat_at": 10, "activity_at": 10, "task_end_seq": 0}')
+    inject(writer, '{"heartbeat_at": 10, "activity_at": 10, "task_end_seq": 0}')
     assert await runtime.step() is None
     clock.now += 401
     assert await runtime.step() == "no_heartbeat"
@@ -161,8 +170,8 @@ async def test_timestamps_before_the_session_start_are_ignored(tmp_path):
 
 @pytest.mark.parametrize(
     "text",
-    [None, "", '{"heartbeat_at": 1500', "not json", '{"heartbeat_at": "x", "activity_at": 1}'],
-    ids=["missing", "empty", "truncated", "corrupt", "wrong-type"],
+    ["", '{"heartbeat_at": 1500', "not json", '{"heartbeat_at": "x", "activity_at": 1}'],
+    ids=["empty", "truncated", "corrupt", "wrong-type"],
 )
 async def test_unreadable_activity_keeps_the_last_good_value(tmp_path, text):
     runtime, _, activity, clock = make(tmp_path)
@@ -171,10 +180,7 @@ async def test_unreadable_activity_keeps_the_last_good_value(tmp_path, text):
     activity.observe({"type": "token"})
     assert await runtime.step() is None
     clock.now += 600
-    if text is None:
-        (tmp_path / "activity.json").unlink()
-    else:
-        plant(tmp_path, text)
+    inject(activity, text)
     assert await runtime.step() is None
     clock.now += 301
     assert await runtime.step() == "no_heartbeat"
@@ -193,7 +199,6 @@ async def test_a_restarted_supervisor_keeps_the_original_clock(tmp_path):
     runtime, _, _, _ = make(
         tmp_path, clock=clock, started_at=session_started_at(tmp_path, clock.now)
     )
-    (tmp_path / "activity.json").unlink(missing_ok=True)
     assert await runtime.step() == "no_heartbeat"
 
 
@@ -239,14 +244,6 @@ def test_forwarder_rate_limits_a_flood(tmp_path):
     fwd = AuditForwarder(tmp_path)
     assert len(fwd.pending_events()) == 20
     assert fwd.pending_events()[0]["detail"]["dropped"] == 80
-
-
-def test_a_symlinked_activity_file_is_refused(tmp_path):
-    target = tmp_path / "elsewhere.json"
-    target.write_text(FUTURE)
-    target.chmod(0o600)
-    (tmp_path / "activity.json").symlink_to(target)
-    assert ActivityFile(tmp_path).read() is None
 
 
 def test_forwarder_returns_each_complete_line_once(tmp_path):

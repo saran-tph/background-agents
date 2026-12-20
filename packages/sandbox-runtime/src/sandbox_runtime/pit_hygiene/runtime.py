@@ -5,13 +5,13 @@ import json
 import math
 import os
 import time
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from .audit import AuditLog
 from .config import HygieneConfig, load_config
-from .private import create_once, read_private, secure_dir, write_private
+from .private import create_once, read_private, secure_dir
 from .procfs import ProcfsSource
 from .reaper import Mode, Reaper, inactivity_reason
 from .run_cli import DEFAULT_HYGIENE_DIR
@@ -21,6 +21,10 @@ if TYPE_CHECKING:
 
 MAX_FORWARDED_PER_CALL = 20
 MAX_AUDIT_LINE_BYTES = 4096
+ACTIVITY_FD_ENV = "PIT_ACTIVITY_FD"
+MAX_ACTIVITY_LINE_BYTES = 256
+MAX_ACTIVITY_DRAIN_BYTES = 1 << 20
+_ACTIVITY_KEYS = frozenset({"heartbeat_at", "activity_at", "task_end_seq"})
 
 
 @dataclass(frozen=True)
@@ -28,7 +32,6 @@ class Activity:
     heartbeat_at: float
     activity_at: float
     task_end_seq: int
-    stop_requested_at: float | None = None
 
 
 def _time(v: Any) -> bool:
@@ -36,52 +39,96 @@ def _time(v: Any) -> bool:
 
 
 def parse_activity(raw: Any) -> Activity | None:
-    if not isinstance(raw, dict) or set(raw) - set(Activity.__dataclass_fields__):
+    if not isinstance(raw, dict) or set(raw) != _ACTIVITY_KEYS:
         return None
-    hb, act, seq = raw.get("heartbeat_at"), raw.get("activity_at"), raw.get("task_end_seq")
-    stop = raw.get("stop_requested_at")
-    if not (_time(hb) and _time(act)) or not (stop is None or _time(stop)):
+    hb, act, seq = raw["heartbeat_at"], raw["activity_at"], raw["task_end_seq"]
+    if not (_time(hb) and _time(act)):
         return None
     if not isinstance(seq, int) or isinstance(seq, bool) or seq < 0:
         return None
-    return Activity(float(hb), float(act), seq, None if stop is None else float(stop))
+    return Activity(float(hb), float(act), seq)
 
 
-class ActivityFile:
-    def __init__(self, directory: Path, clock: Callable[[], float] = time.time) -> None:
-        self._dir = secure_dir(directory)
-        self._file = self._dir / "activity.json"
+class ActivityWriter:
+    """Bridge side: keeps liveness in memory and mirrors each change down a pipe."""
+
+    def __init__(self, fd: int | None, clock: Callable[[], float] = time.time) -> None:
+        self._fd = fd
         self._clock = clock
+        now = clock()
+        self._state = Activity(heartbeat_at=now, activity_at=now, task_end_seq=0)
 
-    def read(self) -> Activity | None:
-        try:
-            return parse_activity(json.loads(read_private(self._file, limit=4096)))
-        except (OSError, ValueError):
-            return None
+    @property
+    def fd(self) -> int | None:
+        return self._fd
 
-    def _write(self, activity: Activity) -> None:
-        write_private(self._file, json.dumps(asdict(activity)))
-
-    def _current(self) -> Activity:
-        now = self._clock()
-        return self.read() or Activity(heartbeat_at=now, activity_at=now, task_end_seq=0)
+    @property
+    def state(self) -> Activity:
+        return self._state
 
     def observe(self, event: dict[str, Any]) -> None:
         now = self._clock()
-        cur = self._current()
+        cur = self._state
         kind = event.get("type")
         if kind == "heartbeat":
-            cur = Activity(now, cur.activity_at, cur.task_end_seq, cur.stop_requested_at)
+            cur = Activity(now, cur.activity_at, cur.task_end_seq)
         elif event.get("scope") != "pit_process":
             seq = cur.task_end_seq + (1 if kind == "execution_complete" else 0)
-            cur = Activity(cur.heartbeat_at, now, seq, cur.stop_requested_at)
+            cur = Activity(cur.heartbeat_at, now, seq)
         else:
             return
-        self._write(cur)
+        self._state = cur
+        if self._fd is not None:
+            line = json.dumps(
+                {
+                    "heartbeat_at": cur.heartbeat_at,
+                    "activity_at": cur.activity_at,
+                    "task_end_seq": cur.task_end_seq,
+                }
+            )
+            os.write(self._fd, (line + "\n").encode())
 
-    def request_stop(self) -> None:
-        cur = self._current()
-        self._write(Activity(cur.heartbeat_at, cur.activity_at, cur.task_end_seq, self._clock()))
+
+class ActivityReader:
+    """Supervisor side: drains the pipe the bridge writes; the agent never touches a file."""
+
+    def __init__(self, fd: int | None) -> None:
+        self._fd = fd
+        self._partial = b""
+
+    def drain(self) -> list[Activity]:
+        if self._fd is None:
+            return []
+        chunks: list[bytes] = []
+        pulled = 0
+        while pulled < MAX_ACTIVITY_DRAIN_BYTES:
+            try:
+                data = os.read(self._fd, 4096)
+            except OSError:
+                break
+            if not data:
+                break
+            chunks.append(data)
+            pulled += len(data)
+        *lines, self._partial = (self._partial + b"".join(chunks)).split(b"\n")
+        if len(self._partial) > MAX_ACTIVITY_LINE_BYTES:
+            self._partial = b""
+        out: list[Activity] = []
+        for line in lines:
+            if not line or len(line) > MAX_ACTIVITY_LINE_BYTES:
+                continue
+            try:
+                activity = parse_activity(json.loads(line))
+            except ValueError:
+                continue
+            if activity is not None:
+                out.append(activity)
+        return out
+
+
+def activity_writer(env: Mapping[str, str]) -> ActivityWriter:
+    raw = env.get(ACTIVITY_FD_ENV, "")
+    return ActivityWriter(int(raw) if raw.isdigit() else None)
 
 
 def session_started_at(directory: Path, now: float) -> float:
@@ -150,7 +197,7 @@ class HygieneRuntime:
         self,
         *,
         reaper: Sweeper,
-        activity: ActivityFile,
+        activity: ActivityReader,
         audit: AuditLog,
         log: Any,
         started_at: float | None = None,
@@ -179,20 +226,18 @@ class HygieneRuntime:
             self.log.warn("hygiene.reaper_failed", exc=error, mode=mode)
 
     def _accept(self, now: float) -> Activity:
-        raw = self._activity.read()
-        good = self._good
-        if raw is None:
-            return good
-
         def advance(old: float, new: float) -> float:
             return new if old <= new <= now else old
 
-        self._good = Activity(
-            heartbeat_at=advance(good.heartbeat_at, raw.heartbeat_at),
-            activity_at=advance(good.activity_at, raw.activity_at),
-            task_end_seq=max(good.task_end_seq, raw.task_end_seq),
-        )
-        return self._good
+        good = self._good
+        for raw in self._activity.drain():
+            good = Activity(
+                heartbeat_at=advance(good.heartbeat_at, raw.heartbeat_at),
+                activity_at=advance(good.activity_at, raw.activity_at),
+                task_end_seq=max(good.task_end_seq, raw.task_end_seq),
+            )
+        self._good = good
+        return good
 
     def _note_work(self, now: float) -> None:
         cpu = self._reaper.work_cpu_seconds
@@ -231,7 +276,6 @@ class HygieneRuntime:
     async def end_session(self, reason: str, shutdown_event: asyncio.Event) -> None:
         self.log.info("hygiene.session_inactive", reason=reason)
         self._record("stop_requested", reason)
-        self._activity.request_stop()
         await self._sleep(self.config.stop_grace_seconds)
         self._record("terminate_processes", reason)
         await self._sweep("task_end")
@@ -266,6 +310,7 @@ def build_runtime(
     *,
     bridge_pid: Callable[[], int],
     harness_pid: Callable[[], int] | None = None,
+    activity_read_fd: int | None = None,
 ) -> HygieneRuntime:
     directory = secure_dir(hygiene_dir(env))
     source = ProcfsSource()
@@ -289,7 +334,7 @@ def build_runtime(
     )
     return HygieneRuntime(
         reaper=reaper,
-        activity=ActivityFile(directory),
+        activity=ActivityReader(activity_read_fd),
         audit=audit,
         log=log,
         started_at=session_started_at(directory, time.time()),

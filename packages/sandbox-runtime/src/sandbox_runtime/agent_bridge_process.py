@@ -6,6 +6,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from .constants import OPENCODE_PORT
+from .pit_hygiene.runtime import ACTIVITY_FD_ENV
 from .process_output import iter_process_lines
 
 if TYPE_CHECKING:
@@ -24,6 +25,9 @@ class AgentBridgeProcess:
         self.harness = config.harness
         self._process: asyncio.subprocess.Process | None = None
         self._early_connect = False
+        self.activity_read_fd, self._activity_write_fd = os.pipe()
+        os.set_blocking(self.activity_read_fd, False)
+        os.set_blocking(self._activity_write_fd, False)
 
     async def start(self, early_connect: bool | None = None) -> None:
         """Spawn the bridge; ``early_connect`` sticks, so a restart keeps the mode.
@@ -59,7 +63,8 @@ class AgentBridgeProcess:
             "--harness",
             self.harness.value,
             *(["--early-connect"] if self._early_connect else []),
-            env=os.environ,
+            env={**os.environ, ACTIVITY_FD_ENV: str(self._activity_write_fd)},
+            pass_fds=(self._activity_write_fd,),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
             limit=_LOG_FORWARD_STREAM_LIMIT_BYTES,

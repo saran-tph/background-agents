@@ -864,6 +864,7 @@ class SandboxSupervisor:
                 self.log,
                 bridge_pid=self.agent_bridge.pid,
                 harness_pid=getattr(self.harness_process, "pid", None),
+                activity_read_fd=self.agent_bridge.activity_read_fd,
             )
         except Exception as error:
             self.log.warn("hygiene.start_failed", exc=error)
