@@ -68,6 +68,7 @@ import {
   formatClassificationAdminNotice,
   getTargetCatalogNotice,
 } from "../target-clarification";
+import { withTicketNote } from "../pit-ticket-refs";
 import { targetId } from "../targets";
 import type { BackgroundTaskScheduler, Env, ThreadSession } from "../types";
 import { resolveSlackActorIdentity, type SlackActorIdentity } from "../user-identity";
@@ -297,9 +298,11 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
   // A message with no text of its own still needs prompt content for the agent
   // to act on; what it carried instead decides which stand-in to use.
   const imageOnly = !messageText && !forwarded.hasBody;
-  const requestText =
+  const requestText = withTicketNote(
     messageText ||
-    (forwarded.entries.length > 0 ? FORWARD_ONLY_PROMPT_TEXT : IMAGE_ONLY_PROMPT_TEXT);
+      (forwarded.entries.length > 0 ? FORWARD_ONLY_PROMPT_TEXT : IMAGE_ONLY_PROMPT_TEXT),
+    env.PIT_TICKET_PATTERNS
+  );
   // Forwarded bodies lead: the user's own text ("deal with this") is the
   // instruction and reads as one when it comes last.
   const forwardedContext = formatForwardedContext(forwarded.entries);

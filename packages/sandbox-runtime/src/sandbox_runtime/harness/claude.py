@@ -55,6 +55,7 @@ from .claude_mcp import (
     write_mcp_config,
 )
 from .claude_translate import ClaudeTranslator, ClaudeTurnState, ClaudeUsage
+from .pit_mcp_tools import mcp_tool_rules, mcp_watermark_hooks
 from .tools import OI_TOOL_SERVER_NAME, ControlPlaneToolClient, ToolServerConfig
 
 if TYPE_CHECKING:
@@ -339,7 +340,8 @@ class ClaudeHarness:
             raise RuntimeError("Claude harness is not open")
         session_servers = mcp_server_options(self.config.mcp_servers, self._managed_mcp_allowed)
         allowed_tools = [*ALLOWED_TOOLS]
-        allowed_tools.extend(f"mcp__{name}__*" for name in session_servers)
+        mcp_allowed, mcp_denied = mcp_tool_rules(session_servers, os.environ)
+        allowed_tools.extend(mcp_allowed)
         # Only the in-process tool server goes inline; it carries no secrets.
         mcp_servers: dict[str, Any] = {}
         if self._tool_client is not None:
@@ -358,7 +360,7 @@ class ClaudeHarness:
             "model": upstream_model_id(model),
             "mcp_servers": mcp_servers,
             "allowed_tools": allowed_tools,
-            "disallowed_tools": [*DISALLOWED_TOOLS],
+            "disallowed_tools": [*DISALLOWED_TOOLS, *mcp_denied],
             "permission_mode": "dontAsk",
             "system_prompt": system_prompt,
             "settings": with_claude_md_excludes(
@@ -372,6 +374,9 @@ class ClaudeHarness:
             "stderr": self._trajectory.stderr,
             **reasoning_options(model, reasoning_effort),
         }
+        pit_hooks = mcp_watermark_hooks(session_servers, os.environ)
+        if pit_hooks:
+            kwargs["hooks"] = pit_hooks
         if self.config.add_dirs:
             kwargs["add_dirs"] = [str(directory) for directory in self.config.add_dirs]
         if session_servers:
