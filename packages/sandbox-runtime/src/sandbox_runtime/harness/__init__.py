@@ -206,17 +206,8 @@ def _mcp_servers_from(session_config: dict[str, object]) -> tuple[dict[str, obje
 
 
 def _claude_guidance(workdir: Path, workspace_dir: Path | None) -> str | None:
-    """System-prompt guidance for Claude.
-
-    The harness runs Claude with ``setting_sources=["user"]``, so Claude Code
-    loads no project CLAUDE.md natively; every instruction file reaches the
-    model through the system prompt instead.
-    """
     if workspace_dir is None:
         return _repository_guidance(workdir)
-    # The supervisor's workspace notes (AGENTS.md only: a stray workspace
-    # CLAUDE.md, restored from a snapshot, is not guidance), then the primary's
-    # own files as a single-repo session would get them.
     sections = [_repository_guidance(workspace_dir, multi_repo=True)]
     if workdir != workspace_dir:
         sections.append(_repository_guidance(workdir, primary=True))
@@ -226,12 +217,6 @@ def _claude_guidance(workdir: Path, workspace_dir: Path | None) -> str | None:
 def _repository_guidance(
     directory: Path, *, multi_repo: bool = False, primary: bool = False
 ) -> str | None:
-    """Surface ``directory``'s AGENTS.md and CLAUDE.md through the system prompt.
-
-    ``directory`` is the start directory, or in a multi-repo session the
-    workspace (AGENTS.md only) or the primary checkout. Nothing is written into
-    repositories.
-    """
     names = ("AGENTS.md",) if multi_repo else ("AGENTS.md", "CLAUDE.md")
     sections = []
     for name in names:

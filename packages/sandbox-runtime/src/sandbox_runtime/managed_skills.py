@@ -357,7 +357,6 @@ def validate_installation_page(
 
 
 def _frontmatter_name_values(markdown: str) -> list[str]:
-    """Every ``name`` value in SKILL.md's frontmatter, tolerant of a BOM and CRLF line endings."""
     lines = markdown.removeprefix("﻿").splitlines()
     if not lines or lines[0] != "---":
         return []

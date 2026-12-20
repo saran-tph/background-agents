@@ -59,7 +59,6 @@ const PATH = "/sessions/sess-1/slack-notify";
 const PATTERN = /^\/sessions\/(?<id>[^/]+)\/slack-notify$/;
 let handleSlackNotify: typeof SlackNotify.handleSlackNotify;
 
-/** Answers the session runtime's internal reads; any other path is an event write. */
 function sessionRuntimeAnswers(origin: unknown = {}): void {
   sessionFetchMock.mockImplementation((request: Request) => {
     const path = new URL(request.url).pathname;

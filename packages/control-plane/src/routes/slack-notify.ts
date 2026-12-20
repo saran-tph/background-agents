@@ -110,11 +110,6 @@ interface AuditFields {
   repo: string | null;
 }
 
-/**
- * The session's own secret values (its user env, merged over the Worker env).
- * Null when they cannot be read: the caller then refuses to post, so an agent
- * message can never leave unredacted.
- */
 async function readSessionOutboundSecrets(
   env: Env,
   ctx: RequestContext,

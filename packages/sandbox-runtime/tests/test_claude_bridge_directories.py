@@ -83,7 +83,6 @@ class TestBridgeDirectories:
         assert config.system_prompt_append == "Workspace guidance (AGENTS.md):\n\n# Workspace notes"
 
     def test_stray_workspace_claude_md_is_not_guidance(self, tmp_path):
-        """A CLAUDE.md left in /workspace by an earlier turn is not the supervisor's notes."""
         from sandbox_runtime.claude_stager import ClaudeHarnessHandoff
 
         workspace = tmp_path / "workspace"
@@ -99,8 +98,6 @@ class TestBridgeDirectories:
         assert config.system_prompt_append == "Workspace guidance (AGENTS.md):\n\n# Workspace notes"
 
     def test_primary_with_both_files_reaches_the_prompt(self, tmp_path):
-        """A primary's CLAUDE.md and AGENTS.md both reach the system prompt; the SDK
-        loads no project CLAUDE.md natively."""
         from sandbox_runtime.claude_stager import ClaudeHarnessHandoff
 
         workspace = tmp_path / "workspace"
