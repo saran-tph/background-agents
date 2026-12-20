@@ -2,6 +2,7 @@
 
 import functools
 import json
+import os
 import secrets
 import time
 from dataclasses import dataclass
@@ -28,10 +29,12 @@ from ..images.base import base_image
 from .launch_policy import (
     ALLOCATION_GENERATION_CREATED_AT_MS_TAG,
     ALLOCATION_SANDBOX_TAG,
+    apply_pit_caps,
     docker_allocation_name,
     docker_allocation_tags,
     docker_base_image,
     docker_runtime_env,
+    effective_timeout_kwargs,
     launch_kwargs,
     parse_launch,
 )
@@ -154,7 +157,8 @@ class SandboxLauncher:
             )
             sandbox_id = f"sandbox-{sandbox_name}-{int(time.time() * 1000)}"
 
-        docker = parse_launch(config.sandbox_backend, config.settings)
+        docker = apply_pit_caps(parse_launch(config.sandbox_backend, config.settings), os.environ)
+        timeout_kwargs = effective_timeout_kwargs(config.timeout_seconds, os.environ)
         env_vars = {
             key: value
             for key, value in (config.user_env_vars or {}).items()
@@ -166,7 +170,7 @@ class SandboxLauncher:
                 "SANDBOX_ID": sandbox_id,
                 "CONTROL_PLANE_URL": config.control_plane_url,
                 "SANDBOX_AUTH_TOKEN": config.sandbox_auth_token,
-                SANDBOX_TIMEOUT_ENV_VAR: str(config.timeout_seconds),
+                SANDBOX_TIMEOUT_ENV_VAR: str(timeout_kwargs["timeout"]),
                 "REPO_OWNER": config.repo_owner or "",
                 "REPO_NAME": config.repo_name or "",
                 **docker_runtime_env(docker),
@@ -224,7 +228,7 @@ class SandboxLauncher:
         create_kwargs: dict[str, Any] = {
             "image": image,
             "app": app,
-            "timeout": config.timeout_seconds,
+            **timeout_kwargs,
             "workdir": "/workspace",
             "env": env_vars,
             **launch_kwargs(docker),

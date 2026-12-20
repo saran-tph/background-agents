@@ -5,12 +5,14 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
 
 from sandbox_runtime.constants import DOCKER_ENABLED_ENV_VAR
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
     import modal
 
 ALLOCATION_NAME_PREFIX = "oi-"
@@ -27,6 +29,8 @@ VM_DEFAULT_CPU_LIMIT_CORES = 2
 VM_DEFAULT_MEMORY_LIMIT_MIB = 4096
 MODAL_DEFAULT_CPU_CORES = 0.125
 MODAL_DEFAULT_MEMORY_MIB = 128
+PIT_DEFAULT_CPU_LIMIT_CORES = 2.0
+PIT_DEFAULT_MEMORY_LIMIT_MIB = 4096
 MAX_RESOURCE_UINT32 = (1 << 32) - 1
 
 
@@ -108,6 +112,41 @@ def parse_launch(backend: ModalBackend, settings: dict[str, Any] | None) -> Moda
         cpu_limit_cores=cpu_limit_cores,
         memory_limit_mib=memory_limit_mib,
     )
+
+
+def _positive(env: Mapping[str, str], key: str, cast: Callable[[str], float]) -> float | None:
+    try:
+        value = cast(env[key])
+    except (KeyError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def apply_pit_caps(launch: ModalLaunch, env: Mapping[str, str]) -> ModalLaunch:
+    cpu_cap = _positive(env, "PIT_SANDBOX_CPU_LIMIT_CORES", float)
+    memory_cap = _positive(env, "PIT_SANDBOX_MEMORY_LIMIT_MIB", int)
+    if launch.backend != "modal" or (cpu_cap is None and memory_cap is None):
+        return launch
+    cpu_limit = min(launch.cpu_limit_cores or PIT_DEFAULT_CPU_LIMIT_CORES, cpu_cap or math.inf)
+    memory_limit = int(
+        min(launch.memory_limit_mib or PIT_DEFAULT_MEMORY_LIMIT_MIB, memory_cap or math.inf)
+    )
+    return replace(
+        launch,
+        cpu_cores=min(launch.cpu_cores or MODAL_DEFAULT_CPU_CORES, cpu_limit),
+        cpu_limit_cores=cpu_limit,
+        memory_mib=min(launch.memory_mib or MODAL_DEFAULT_MEMORY_MIB, memory_limit),
+        memory_limit_mib=memory_limit,
+    )
+
+
+def effective_timeout_kwargs(requested_seconds: int, env: Mapping[str, str]) -> dict[str, int]:
+    cap = _positive(env, "PIT_SANDBOX_MAX_SECONDS", int)
+    out = {"timeout": requested_seconds if cap is None else int(min(requested_seconds, cap))}
+    idle = _positive(env, "PIT_SANDBOX_IDLE_TIMEOUT_SECONDS", int)
+    if idle is not None:
+        out["idle_timeout"] = int(idle)
+    return out
 
 
 def docker_base_image() -> modal.Image:
