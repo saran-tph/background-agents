@@ -168,12 +168,19 @@ describe("CallbackNotificationService", () => {
     };
 
     it.each([
-      { open: 1, expected: true },
-      { open: 0, expected: undefined },
+      { name: "open", lookup: async () => 1, expected: "open" },
+      { name: "none", lookup: async () => 0, expected: undefined },
+      {
+        name: "failed",
+        lookup: async () => {
+          throw new Error("d1 down");
+        },
+        expected: "unknown",
+      },
     ])(
-      "marks the Slack completion prOpen=$expected when open PRs=$open",
-      async ({ open, expected }) => {
-        const h = createTestHarness({ openPullRequestCount: vi.fn(async () => open) });
+      "sends pullRequestState=$expected on a Slack completion when the lookup is $name",
+      async ({ lookup, expected }) => {
+        const h = createTestHarness({ openPullRequestCount: vi.fn(lookup) });
         vi.mocked(h.repository.getMessageCallbackContext).mockReturnValue({
           callback_context: JSON.stringify(SLACK_TURN_CONTEXT),
           source: "slack",
@@ -183,7 +190,7 @@ describe("CallbackNotificationService", () => {
         await h.service.notifyComplete("msg-1", true);
 
         const body = JSON.parse(String(vi.mocked(h.slackBot.fetch).mock.calls[0]?.[1]?.body));
-        expect(body.context.prOpen).toBe(expected);
+        expect(body.context.pullRequestState).toBe(expected);
         expect(body.context.threadTs).toBe("111.222");
       }
     );

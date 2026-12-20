@@ -407,6 +407,42 @@ describe("POST /callbacks/activity", () => {
     });
   });
 
+  it("acknowledges without waiting for the working reaction", async () => {
+    const reactionGate = createDeferred<Response>();
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      String(input).endsWith("reactions.add")
+        ? reactionGate.promise
+        : new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          })
+    );
+    const payload = await signPayload(
+      activityData({
+        context: {
+          source: "slack",
+          channel: "C123",
+          threadTs: "111.222",
+          repoFullName: "acme/app",
+          model: TEST_MODELS.default,
+          reactionMessageTs: "111.333",
+        },
+      })
+    );
+
+    const { response, ctx } = await postCallback("/callbacks/activity", payload);
+
+    expect(response.status).toBe(200);
+    expect(ctx.waitUntil).toHaveBeenCalledOnce();
+    expect(slackCall(fetchMock, "reactions.add")?.body).toMatchObject({
+      channel: "C123",
+      timestamp: "111.333",
+      name: "gear",
+    });
+    reactionGate.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    await flushWaitUntil(ctx);
+  });
+
   it("leaves an automation thread's status alone", async () => {
     const fetchMock = okFetchMock();
     const base = activityData();

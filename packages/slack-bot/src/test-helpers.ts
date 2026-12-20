@@ -323,7 +323,7 @@ export function mockSlackFetch(
     }
 
     if (url.includes("reactions.add")) {
-      order.push("reaction");
+      order.push(`reaction:${(JSON.parse(String(init?.body)) as { name: string }).name}`);
       return new Response(JSON.stringify({ ok: true }), {
         status: 200,
         headers: { "Content-Type": "application/json" },

@@ -6,7 +6,7 @@ const slackCompletionContextSchema = z.object({
   model: z.string(),
   reasoningEffort: z.string().optional(),
   statusReactions: StatusReactionOverridesSchema.optional(),
-  prOpen: z.boolean().optional(),
+  pullRequestState: z.enum(["open", "unknown"]).optional(),
 });
 
 /**

@@ -26,6 +26,7 @@ import {
 import { setAgentSessionStatusBestEffort } from "./activity-status";
 import { updateTurnProgress } from "./progress/progress-message";
 import { setStatusReaction } from "./reactions";
+import { slackCallbackContextSchema } from "./callback-context";
 
 const log = createLogger("callback");
 
@@ -40,18 +41,6 @@ const ACTIVITY_CALLBACK_MAX_AGE_MS = 2 * 60 * 1000;
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
-
-const slackCallbackContextSchema = z.looseObject({
-  source: z.literal("slack"),
-  channel: z.string(),
-  threadTs: z.string(),
-  repoFullName: z.string(),
-  model: z.string(),
-  reasoningEffort: z.string().optional(),
-  reactionMessageTs: z.string().optional(),
-  /** Present when the control plane owns this thread as an automation. */
-  automationId: z.string().optional(),
-});
 
 const completionCallbackSchema = z.looseObject({
   sessionId: z.string(),
@@ -354,7 +343,7 @@ callbacksRouter.post("/complete", async (c) => {
         model: valid.context.model,
         reasoningEffort: valid.context.reasoningEffort,
         statusReactions: valid.context.statusReactions,
-        prOpen: valid.context.prOpen,
+        pullRequestState: valid.context.pullRequestState,
       },
       traceId,
     }),
@@ -407,16 +396,18 @@ callbacksRouter.post("/activity", async (c) => {
   }
 
   if (!valid.context.automationId && valid.context.reactionMessageTs) {
-    await setStatusReaction(
-      c.env,
-      {
-        channel: valid.context.channel,
-        messageTs: valid.context.reactionMessageTs,
-        threadParentTs: valid.context.threadTs,
-        traceId,
-      },
-      "working",
-      { from: ["received", "starting"], overrides: valid.context.statusReactions }
+    c.executionCtx.waitUntil(
+      setStatusReaction(
+        c.env,
+        {
+          channel: valid.context.channel,
+          messageTs: valid.context.reactionMessageTs,
+          threadParentTs: valid.context.threadTs,
+          traceId,
+        },
+        "working",
+        { from: ["received", "starting"], overrides: valid.context.statusReactions }
+      )
     );
   }
   // Completion waits for this acknowledgement before delivering the final reply.

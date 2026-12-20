@@ -178,6 +178,21 @@ export class CallbackNotificationService {
   /**
    * Generate HMAC signature for callback payload.
    */
+  private async readPullRequestState(
+    sessionId: string,
+    count: (sessionId: string) => Promise<number>
+  ): Promise<"open" | "unknown" | undefined> {
+    try {
+      return (await count(sessionId)) > 0 ? "open" : undefined;
+    } catch (error) {
+      this.log.warn("callback.pull_request_lookup", {
+        session_id: sessionId,
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
+      return "unknown";
+    }
+  }
+
   private async signPayload(data: object, secret: string): Promise<string> {
     return computeHmacHex(JSON.stringify(data), secret);
   }
@@ -398,12 +413,14 @@ export class CallbackNotificationService {
       }
 
       const timestamp = Date.now();
-      const openPullRequests =
-        source === "slack" && this.openPullRequestCount
-          ? await this.openPullRequestCount(sessionId).catch(() => 0)
-          : 0;
+      const pullRequestState =
+        source === "slack" && this.openPullRequestCount && isRecord(rawContext)
+          ? await this.readPullRequestState(sessionId, this.openPullRequestCount)
+          : undefined;
       const context =
-        openPullRequests > 0 && isRecord(rawContext) ? { ...rawContext, prOpen: true } : rawContext;
+        pullRequestState !== undefined && isRecord(rawContext)
+          ? { ...rawContext, pullRequestState }
+          : rawContext;
       const callbackData = {
         sessionId,
         messageId,

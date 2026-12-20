@@ -17,7 +17,7 @@ const AUTOMATION = {
   model: "model-1",
   reasoning_effort: null,
 } as unknown as AutomationRow;
-const ACTOR = { userId: "user-1", authorId: "slack:U1" };
+const ACTOR = { userId: "user-1", authorId: "slack:U1", context: {} } as never;
 
 function policy(statusReactionsFor?: (automationId: string) => unknown) {
   return new SlackContinuationPolicy(

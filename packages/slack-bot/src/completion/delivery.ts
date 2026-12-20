@@ -1,4 +1,4 @@
-import { postBlocks, postMessage } from "@open-inspect/shared/slack";
+import { postBlocks, postMessage, type RequestStatus } from "@open-inspect/shared/slack";
 import type { AgentResponse } from "@open-inspect/shared/types/artifacts";
 import { ProtectedReadError } from "@open-inspect/shared/completion/extractor";
 import type { Env } from "../types";
@@ -305,20 +305,34 @@ export async function processSlackCompletion(
   }
 }
 
+export function completionRequestStatus(job: SlackCompletionJob): RequestStatus | null {
+  if (job.context.pullRequestState === "unknown") return null;
+  if (job.context.pullRequestState === "open") return "pr-waiting";
+  return job.success ? "done" : "failed";
+}
+
 async function settleRequestStatus(env: Env, job: SlackCompletionJob): Promise<void> {
-  if (job.context.prOpen) return;
-  await setStatusReaction(
-    env,
-    {
-      channel: job.channel,
-      messageTs: job.reactionMessageTs ?? job.threadTs,
-      threadParentTs: job.threadTs,
-      traceId: job.traceId,
-    },
-    job.success ? "done" : "failed",
-    {
-      from: ["received", "starting", "working"],
-      overrides: job.context.statusReactions,
-    }
-  );
+  const status = completionRequestStatus(job);
+  if (status === null) return;
+  try {
+    await setStatusReaction(
+      env,
+      {
+        channel: job.channel,
+        messageTs: job.reactionMessageTs ?? job.threadTs,
+        threadParentTs: job.threadTs,
+        traceId: job.traceId,
+      },
+      status,
+      {
+        from: ["received", "starting", "working"],
+        overrides: job.context.statusReactions,
+      }
+    );
+  } catch (error) {
+    log.warn("slack.request_status.settle", {
+      trace_id: job.traceId,
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
+  }
 }

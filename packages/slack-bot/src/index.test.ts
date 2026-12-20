@@ -285,6 +285,7 @@ describe("POST /events", () => {
     expect(order.indexOf("session")).toBeLessThan(order.indexOf("post"));
     expect(order.indexOf("post")).toBeLessThan(order.indexOf("status"));
     expect(order.indexOf("status")).toBeLessThan(order.indexOf("prompt"));
+    expect(order.indexOf("reaction:hourglass_flowing_sand")).toBeLessThan(order.indexOf("prompt"));
     expect(mockGetUserInfo).toHaveBeenCalledOnce();
 
     const postBodies = slackApiBodies(slackFetch, "chat.postMessage");

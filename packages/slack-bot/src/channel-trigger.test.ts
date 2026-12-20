@@ -197,6 +197,16 @@ describe("channel-message automation triggers (POST /events)", () => {
     expect(mockAddReaction).not.toHaveBeenCalled();
   });
 
+  it("never reacts on a bot-authored message, even when a run materializes", async () => {
+    const env = makeEnv({ watched: ["C123"], triggered: 1 });
+    const ctx = makeCtx();
+
+    await app.fetch(channelMessageRequest({ user: undefined, bot_id: "B999" }), env, ctx);
+    await flushWaitUntil(ctx);
+
+    expect(mockAddReaction).not.toHaveBeenCalled();
+  });
+
   it("reacts when a follow-up steers an active run (triggered: 0, steered: 1)", async () => {
     const env = makeEnv({ watched: ["C123"], triggered: 0, steered: 1 });
     const ctx = makeCtx();

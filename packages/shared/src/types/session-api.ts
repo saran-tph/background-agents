@@ -40,7 +40,7 @@ export const slackCallbackContextSchema = z.object({
   reasoningEffort: z.string().optional(),
   reactionMessageTs: z.string().optional(),
   statusReactions: StatusReactionOverridesSchema.optional(),
-  prOpen: z.boolean().optional(),
+  pullRequestState: z.enum(["open", "unknown"]).optional(),
   /**
    * Set when the session belongs to an automation rather than an interactive
    * request. A thread follow-up completes through the same callback as an

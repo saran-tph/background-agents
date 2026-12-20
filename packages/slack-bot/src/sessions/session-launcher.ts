@@ -405,6 +405,14 @@ export async function startSessionAndSendPrompt(
   if (slackConfig.sessionInstructions) {
     content += `\n\n## Additional Instructions\n\n${slackConfig.sessionInstructions}`;
   }
+  if (reactionMessageTs) {
+    await setStatusReaction(
+      env,
+      { channel, messageTs: reactionMessageTs, threadParentTs: threadTs, traceId },
+      "starting",
+      { from: ["received"] }
+    );
+  }
   const delivery = await deliverPrompt(env, {
     sessionId: session.sessionId,
     content,
@@ -434,6 +442,14 @@ export async function startSessionAndSendPrompt(
         { thread_ts: threadTs }
       );
     }
+    if (reactionMessageTs) {
+      await setStatusReaction(
+        env,
+        { channel, messageTs: reactionMessageTs, threadParentTs: threadTs, traceId },
+        "failed",
+        { from: ["received", "starting"] }
+      );
+    }
     await abandoned;
     return null;
   }
@@ -456,14 +472,6 @@ export async function startSessionAndSendPrompt(
     threadTs,
     buildThreadSession(session.sessionId, target, model, reasoningEffort, messageTs, teamId)
   );
-  if (reactionMessageTs) {
-    await setStatusReaction(
-      env,
-      { channel, messageTs: reactionMessageTs, threadParentTs: threadTs, traceId },
-      "starting",
-      { from: ["received"] }
-    );
-  }
   return {
     sessionId: session.sessionId,
     messageId: delivery.data.messageId,

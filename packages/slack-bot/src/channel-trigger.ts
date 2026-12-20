@@ -161,7 +161,7 @@ async function forwardSlackEvent(
     // chatter stays unmarked. The reaction clears when the work finishes — via
     // /callbacks/automation-complete for a new run, or /callbacks/complete for a
     // steered follow-up turn.
-    if ((result.triggered ?? 0) >= 1 || (result.steered ?? 0) >= 1) {
+    if (event.botId === undefined && ((result.triggered ?? 0) >= 1 || (result.steered ?? 0) >= 1)) {
       await addWorkingReaction(env, event.channelId, event.ts, traceId);
     }
   } catch (e) {
