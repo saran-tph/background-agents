@@ -60,17 +60,6 @@ def mcp_tool_rules(
     return allowed, denied
 
 
-def _strings(value: Any) -> Iterable[str]:
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, Mapping):
-        for item in value.values():
-            yield from _strings(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _strings(item)
-
-
 def session_link(environ: Mapping[str, str]) -> str | None:
     """This session's link: PIT_SESSION_URL, else PIT_WEB_APP_URL plus the session id from SESSION_CONFIG."""
     explicit = environ.get(SESSION_URL_ENV, "").strip()
@@ -86,10 +75,22 @@ def session_link(environ: Mapping[str, str]) -> str | None:
     return None
 
 
+def _text_fields(value: Any) -> Iterable[str]:
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            if key in TEXT_KEYS and isinstance(item, str):
+                yield item
+            else:
+                yield from _text_fields(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _text_fields(item)
+
+
 def _has_watermark(tool_input: Mapping[str, Any], link: str) -> bool:
     marked = [
         line.rstrip()
-        for text in _strings(tool_input)
+        for text in _text_fields(tool_input)
         for line in text.splitlines()
         if WATERMARK_MARK in line
     ]

@@ -101,6 +101,12 @@ def test_nested_text_is_scanned_for_the_watermark() -> None:
     assert ticket_write_denial("comment", {"id": "5", "payload": {"parts": ["a", {"text": "b"}]}}) is not None
 
 
+def test_the_watermark_counts_only_in_a_posted_text_field() -> None:
+    assert ticket_write_denial("comment", {"id": "1", "text": "hi", "title": LINK}) is not None
+    assert ticket_write_denial("update_task", {"task_id": "1", "status": "done", "name": LINK}, set()) is not None
+    assert ticket_write_denial("comment", {"id": "1", "text": f"hi\n{LINK}", "title": "x"}) is None
+
+
 def test_the_watermark_link_must_be_this_sessions_link() -> None:
     other = "Posted by Pit · https://pit.example/session/other"
     assert ticket_write_denial("comment", {"id": "1", "text": other}) is not None
