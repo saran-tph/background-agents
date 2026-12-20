@@ -263,6 +263,36 @@ async def test_materializer_ignores_invalid_utf8_during_collision_scan(tmp_path)
     assert (destination / "managed" / "SKILL.md").exists()
 
 
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        b"\xef\xbb\xbf---\r\nname: managed\r\n---\r\n",
+        b"---\nname: other\nname: managed\n---\n",
+        b"---\r\nname: other\r\nname: managed\r\n---\r\n",
+    ],
+    ids=["bom-and-crlf", "duplicate-name-keys", "duplicate-name-keys-crlf"],
+)
+async def test_collision_scan_sees_bom_crlf_and_duplicate_name_keys(tmp_path, markdown):
+    client = MagicMock()
+    client.fetch_installation = AsyncMock(
+        return_value=json.dumps(_installation(name="managed")).encode()
+    )
+    bundled = tmp_path / "bundled" / "other"
+    bundled.mkdir(parents=True)
+    (bundled / "SKILL.md").write_bytes(markdown)
+    destination = tmp_path / "global" / "skills"
+    materializer = ManagedSkillsMaterializer(
+        client,
+        destination,
+        MagicMock(),
+        bundled_skills_path=tmp_path / "bundled",
+    )
+
+    await materializer.materialize((), tmp_path / "workspace")
+
+    assert not (destination / "managed").exists()
+
+
 def _page(names, *, next_cursor=None, manifest_sha256="a" * 64):
     """A response carrying `names` as one page of a wider installation."""
     document = {

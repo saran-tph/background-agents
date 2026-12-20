@@ -356,16 +356,24 @@ def validate_installation_page(
     return page, installation_content_bytes
 
 
-def _canonical_frontmatter_name(markdown: str) -> str | None:
-    if not markdown.startswith("---\n"):
-        return None
-    for line in markdown.splitlines()[1:]:
+def _frontmatter_name_values(markdown: str) -> list[str]:
+    """Every ``name`` value in SKILL.md's frontmatter, tolerant of a BOM and CRLF line endings."""
+    lines = markdown.removeprefix("﻿").splitlines()
+    if not lines or lines[0] != "---":
+        return []
+    values: list[str] = []
+    for line in lines[1:]:
         if line == "---":
-            return None
-        match = _YAML_NAME_RE.fullmatch(line)
+            break
+        match = _YAML_NAME_RE.match(line)
         if match:
-            return next(value for value in match.groups() if value is not None)
-    return None
+            values.append(next(value for value in match.groups() if value is not None))
+    return values
+
+
+def _canonical_frontmatter_name(markdown: str) -> str | None:
+    values = _frontmatter_name_values(markdown)
+    return values[0] if len(values) == 1 else None
 
 
 class ManagedSkillsMaterializer:
@@ -413,18 +421,13 @@ class ManagedSkillsMaterializer:
             try:
                 with skill_file.open("rb") as file:
                     content = file.read(65536)
-                if content.startswith(b"---\n"):
-                    for raw_line in content.splitlines()[1:]:
-                        if raw_line == b"---":
-                            break
-                        line = raw_line.decode("utf-8")
-                        match = _YAML_NAME_RE.match(line)
-                        if match:
-                            name = next(value for value in match.groups() if value is not None)
-                            if _SKILL_NAME_RE.fullmatch(name):
-                                names.add(name)
-                            break
-            except (OSError, UnicodeDecodeError):
+                markdown = content.decode("utf-8-sig", errors="replace")
+                names.update(
+                    value
+                    for value in _frontmatter_name_values(markdown)
+                    if _SKILL_NAME_RE.fullmatch(value)
+                )
+            except OSError:
                 pass
         return names
 
