@@ -23,9 +23,9 @@ export async function addWorkingReaction(
   env: Env,
   channel: string,
   messageTs: string,
-  _traceId?: string
+  traceId?: string
 ): Promise<boolean> {
-  await setRequestStatus(statusDeps(env), { channel, messageTs }, "received");
+  await setRequestStatus(statusDeps(env), { channel, messageTs, traceId }, "received");
   return statusState.applied.get(`${channel}:${messageTs}`) === DEFAULT_STATUS_EMOJI.received;
 }
 
@@ -34,9 +34,9 @@ export async function removeWorkingReaction(
   env: Env,
   channel: string,
   messageTs: string,
-  _traceId?: string
+  traceId?: string
 ): Promise<void> {
-  await clearRequestStatus(statusDeps(env), { channel, messageTs });
+  await clearRequestStatus(statusDeps(env), { channel, messageTs, traceId });
 }
 
 /** Forgets every applied status so tests that reuse message timestamps start clean. */

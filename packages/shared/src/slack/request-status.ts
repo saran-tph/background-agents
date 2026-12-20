@@ -9,6 +9,7 @@ import {
 const log = createLogger("request-status", {}, "info", "slack-bot");
 
 const MAX_RATELIMIT_WAIT_MS = 10_000;
+const MAX_TRACKED_MESSAGES = 500;
 const PERMANENT_ADD_ERRORS = new Set([
   "message_not_found",
   "channel_not_found",
@@ -20,11 +21,12 @@ export interface StatusTarget {
   channel: string;
   messageTs: string;
   threadParentTs?: string;
+  traceId?: string;
 }
 
 export interface StatusState {
   applied: Map<string, string>;
-  desired: Map<string, { channel: string; ts: string; emoji: string }>;
+  desired: Map<string, { channel: string; ts: string; emoji: string; traceId?: string }>;
   running: Map<string, Promise<void>>;
 }
 
@@ -63,6 +65,7 @@ async function drive(deps: StatusDeps, key: string): Promise<void> {
   for (;;) {
     const want = state.desired.get(key);
     if (want === undefined || state.applied.get(key) === want.emoji) {
+      state.desired.delete(key);
       state.running.delete(key);
       return;
     }
@@ -75,6 +78,7 @@ async function drive(deps: StatusDeps, key: string): Promise<void> {
     }
     if (!added.ok && added.error !== "already_reacted" && added.error !== "delivery_unknown") {
       log.warn("request_status.add", {
+        trace_id: want.traceId,
         channel: want.channel,
         message_ts: want.ts,
         reaction: want.emoji,
@@ -88,6 +92,7 @@ async function drive(deps: StatusDeps, key: string): Promise<void> {
       const removed = await attempt(() => deps.remove(want.channel, want.ts, previous));
       if (!removed.ok && removed.error !== "no_reaction") {
         log.warn("request_status.remove", {
+          trace_id: want.traceId,
           channel: want.channel,
           message_ts: want.ts,
           reaction: previous,
@@ -95,13 +100,29 @@ async function drive(deps: StatusDeps, key: string): Promise<void> {
         });
       }
     }
-    state.applied.set(key, want.emoji);
+    setApplied(state, key, want.emoji);
   }
 }
 
-function enqueue(deps: StatusDeps, channel: string, ts: string, emoji: string): Promise<void> {
+function setApplied(state: StatusState, key: string, emoji: string): void {
+  state.applied.delete(key);
+  state.applied.set(key, emoji);
+  while (state.applied.size > MAX_TRACKED_MESSAGES) {
+    const oldest = state.applied.keys().next().value;
+    if (oldest === undefined) break;
+    state.applied.delete(oldest);
+  }
+}
+
+function enqueue(
+  deps: StatusDeps,
+  channel: string,
+  ts: string,
+  emoji: string,
+  traceId?: string
+): Promise<void> {
   const key = `${channel}:${ts}`;
-  deps.state.desired.set(key, { channel, ts, emoji });
+  deps.state.desired.set(key, { channel, ts, emoji, traceId });
   const running = deps.state.running.get(key);
   if (running !== undefined) return running;
   const run = drive(deps, key);
@@ -117,7 +138,9 @@ export async function setRequestStatus(
   overrides?: StatusReactionOverrides
 ): Promise<void> {
   const emoji = resolveStatusEmoji(status, overrides);
-  await Promise.all(targetTimestamps(target).map((ts) => enqueue(deps, target.channel, ts, emoji)));
+  await Promise.all(
+    targetTimestamps(target).map((ts) => enqueue(deps, target.channel, ts, emoji, target.traceId))
+  );
 }
 
 /** Removes the applied status reaction from each target message. Never throws. */
@@ -132,6 +155,7 @@ export async function clearRequestStatus(deps: StatusDeps, target: StatusTarget)
     const removed = await attempt(() => deps.remove(target.channel, ts, previous));
     if (!removed.ok && removed.error !== "no_reaction") {
       log.warn("request_status.remove", {
+        trace_id: target.traceId,
         channel: target.channel,
         message_ts: ts,
         reaction: previous,

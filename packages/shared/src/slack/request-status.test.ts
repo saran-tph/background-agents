@@ -166,3 +166,45 @@ describe("clearRequestStatus", () => {
     expect(deps.add).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("driver bounds and logs", () => {
+  it("drops the desired entry once the status has converged", async () => {
+    const deps = fakeDeps();
+    await setRequestStatus(deps, target, "working");
+
+    expect(deps.state.desired.size).toBe(0);
+  });
+
+  it("caps tracked messages and evicts the oldest first", async () => {
+    const deps = fakeDeps();
+    for (let i = 0; i < 501; i++) {
+      await setRequestStatus(
+        deps,
+        { channel: CHANNEL, messageTs: `1.${String(i).padStart(4, "0")}` },
+        "working"
+      );
+    }
+
+    expect(deps.state.applied.size).toBe(500);
+    expect(deps.state.applied.has(`${CHANNEL}:1.0000`)).toBe(false);
+    expect(deps.state.applied.has(`${CHANNEL}:1.0500`)).toBe(true);
+  });
+
+  it("logs the trace id on a failure and never the message text", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const deps = fakeDeps();
+    deps.add.mockResolvedValueOnce({ ok: false, error: "invalid_name" });
+    await setRequestStatus(deps, { ...target, traceId: "trace-abc" }, "working");
+
+    const lines = [...warn.mock.calls, ...log.mock.calls, ...error.mock.calls].map((c) =>
+      String(c[0])
+    );
+    warn.mockRestore();
+    log.mockRestore();
+    error.mockRestore();
+    expect(lines.some((l) => l.includes("trace-abc"))).toBe(true);
+    expect(lines.some((l) => l.includes("hello secret text"))).toBe(false);
+  });
+});
