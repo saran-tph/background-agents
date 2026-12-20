@@ -66,13 +66,12 @@ The supervisor writes a generated `/workspace/AGENTS.md` that lists the members,
 and, by absolute path, each member's own instructions (`AGENTS.md`, `CLAUDE.md`,
 `.claude/AGENTS.md`, `.claude/CLAUDE.md` and `.claude/rules/`). OpenCode, Codex, code-server and the
 web terminal start in `/workspace`. The Claude Agent harness starts in the primary checkout instead
-(or in `/workspace` if that checkout is missing), because Claude Code takes `.claude/settings.json`
-(hooks included) only from where it starts; the other members with a checkout are passed as
-`--add-dir` (one without is skipped), so their skills, commands and agents load too, as do the
-`enabledPlugins` and `extraKnownMarketplaces` keys of their settings. Hooks and other settings in
-non-primary members' `settings.json` don't run (a plugin a member enables brings its own hooks), and
-their `CLAUDE.md` files and rules don't load on their own: the agent reads them through the pointers
-in the generated `AGENTS.md`.
+(or in `/workspace` if that checkout is missing). The harness runs Claude Code with
+`setting_sources=["user"]`, so no repository's `.claude/` settings, hooks, skills or agents load
+natively. The workspace's `AGENTS.md` and the primary's `AGENTS.md` and `CLAUDE.md` reach the agent
+through the system prompt instead. The other members with a checkout are passed as `--add-dir`, and
+their own `CLAUDE.md` files and rules are read only through the pointers in the generated `AGENTS.md`
+(whether `--add-dir` members' skills load under `setting_sources=["user"]` is UNVERIFIED).
 
 GitHub-bot sessions open the webhook's repository, unless that repository's metadata names a default
 environment (`defaultEnvironmentId` via the repo-metadata API) — then a PR review or @mention opens

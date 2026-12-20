@@ -29,7 +29,7 @@ to OpenCode.
 | Harness          | Models                | Anthropic authentication                   | Notes                                 |
 | ---------------- | --------------------- | ------------------------------------------ | ------------------------------------- |
 | **OpenCode**     | Every catalog model   | `ANTHROPIC_API_KEY` only                   | Built-in; the default                 |
-| **Claude Agent** | Anthropic models only | `ANTHROPIC_API_KEY` or a connected account | Reads repository `CLAUDE.md` natively |
+| **Claude Agent** | Anthropic models only | `ANTHROPIC_API_KEY` or a connected account | Reads repository `AGENTS.md` and `CLAUDE.md` through the system prompt |
 
 The composer shows a harness menu beside the model picker; the model list is filtered to what the
 chosen harness can run. A per-message model override that the session's harness cannot run is
@@ -121,8 +121,8 @@ If the bot cannot read the Slack settings, it treats the workspace harness as Op
 Home harness choice still applies. An Anthropic model on OpenCode needs `ANTHROPIC_API_KEY`, so a
 deployment that relies only on a connected Claude account sees those sessions fail.
 
-On Claude Agent, a Slack session loads the target repository's `CLAUDE.md` and `.claude/` settings
-and hooks, and code the agent runs inherits the Anthropic credential (see
+On Claude Agent, a Slack session reads the target repository's `AGENTS.md` and `CLAUDE.md` through
+the system prompt (not its `.claude/` settings or hooks), and code the agent runs inherits the Anthropic credential (see
 [How the credential reaches the sandbox](#how-the-credential-reaches-the-sandbox)). Slack users
 choose the branch through App Home, so let Slack channels reach only repositories whose `.claude/`
 configuration you trust on every branch.
@@ -284,22 +284,17 @@ fix instead.
   only.
 - **Skills.** Managed skills and the bundled skills are staged under the per-sandbox
   `CLAUDE_CONFIG_DIR` (`~/.openinspect/claude/skills`); repository `.claude/` settings, hooks and
-  agents load through `setting_sources=["user","project"]`, the same trust boundary as the
-  repository's `.openinspect/setup.sh` and `.opencode/` directory under OpenCode.
-- **Multi-repository sessions.** The agent starts in the primary checkout, so its `.claude/`
-  settings, hooks, `CLAUDE.md`, rules and skills apply as in a single-repository session. If the
-  primary has no checkout (a failed sync on restore), it starts in `/workspace` instead. The
-  primary's `AGENTS.md`, unless it has a root `CLAUDE.md`, reaches the agent through the system
-  prompt as in a single-repository session. The other members with a checkout are passed as
-  `--add-dir` (one without is skipped): their skills, commands and agents (and the `enabledPlugins`
-  and `extraKnownMarketplaces` keys of their settings) load at start, so the trust boundary above
-  covers every member. A member's skill named like one of the primary's is hidden by the primary's,
-  with no qualified name to reach it on the bundled Claude Code. The hooks and other settings in
-  their `settings.json` don't run (a plugin a member enables brings its own hooks), and their
-  `CLAUDE.md` files and `.claude/rules/` don't load on their own; the generated
-  `/workspace/AGENTS.md` points at them by absolute path. That file reaches the agent through the
-  system prompt and is excluded from Claude Code's native `AGENTS.md` loading (under both its path
-  and its resolved path), so it appears once. After a Bash `cd` outside the start directory and the
+  agents do not load natively: the harness runs Claude Code with `setting_sources=["user"]`, so a
+  repository's `.claude/` settings, hooks, skills and agents are not read. The repository's
+  `AGENTS.md` and `CLAUDE.md` reach the agent through the system prompt instead.
+- **Multi-repository sessions.** The agent starts in the primary checkout (or `/workspace` when the
+  primary has no checkout, for example a failed sync on restore). The primary's `AGENTS.md` and
+  `CLAUDE.md` reach the agent through the system prompt, as in a single-repository session; the
+  workspace's generated `/workspace/AGENTS.md` does too, and a stray workspace `CLAUDE.md` does not.
+  The other members with a checkout are passed as `--add-dir` (one without is skipped). Their
+  `CLAUDE.md` files and `.claude/rules/` are not loaded natively; the generated `/workspace/AGENTS.md`
+  points at them by absolute path. Whether `--add-dir` members' skills load under
+  `setting_sources=["user"]` is UNVERIFIED. After a Bash `cd` outside the start directory and the
   added directories, Claude Code returns the shell to the start directory for the next command; a
   chained `cd /workspace && …` works.
 - **Privacy.** The harness disables Claude Code's commit, pull request, and session-link
