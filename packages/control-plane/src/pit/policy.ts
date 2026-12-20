@@ -3,6 +3,12 @@ export interface PitStagingPolicy {
   prodDenyList: string[];
 }
 
+export const PIT_REVIEWER_CREDENTIAL_PERMISSIONS = {
+  contents: "read",
+  pull_requests: "read",
+  metadata: "read",
+} as const;
+
 export interface PitRepoPolicy {
   baseBranch: string;
   protectedBranches: string[];

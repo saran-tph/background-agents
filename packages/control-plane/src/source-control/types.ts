@@ -554,7 +554,10 @@ export interface SourceControlProvider {
    *
    * @throws SourceControlProviderError on configuration or upstream errors
    */
-  generateCredentialHelperAuth(scope: CredentialScope): Promise<CredentialHelperAuth>;
+  generateCredentialHelperAuth(
+    scope: CredentialScope,
+    options?: { permissions?: Readonly<Record<string, "read" | "write">> }
+  ): Promise<CredentialHelperAuth>;
 
   /**
    * Build provider-specific URL for manual pull request creation.

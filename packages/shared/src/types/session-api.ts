@@ -303,6 +303,7 @@ export const createSessionInputSchema = createSessionRequestBaseSchema
     // request or auto-review). Only such sessions may mint the reviewer App's token; the control
     // plane ignores it from other callers.
     githubReview: z.boolean().optional(),
+    pitReviewer: z.boolean().optional(),
   })
   .refine(hasMatchingRepositoryIdentifiers, {
     message: "repoOwner and repoName must be provided together",

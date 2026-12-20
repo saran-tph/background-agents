@@ -24,7 +24,7 @@ import { pitPolicyRefusal } from "../pit/enforcement";
  */
 
 import { resolveAppName } from "@open-inspect/shared/app-name";
-import { parsePitPolicy } from "../pit/policy";
+import { PIT_REVIEWER_CREDENTIAL_PERMISSIONS, parsePitPolicy } from "../pit/policy";
 import {
   createProviderConnectionsCache,
   getProviderConnections,
@@ -767,10 +767,15 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     log
   );
 
-  const getScmCredentials = (requestLog: Logger) =>
-    new ScmCredentialsService(sourceControlProvider(), requestLog, () =>
-      resolveCredentialScope(getPublicSessionId())
+  const getScmCredentials = async (requestLog: Logger) => {
+    const reviewer = await new SessionIndexStore(db).isGitHubReview(getPublicSessionId());
+    return new ScmCredentialsService(
+      sourceControlProvider(),
+      requestLog,
+      () => resolveCredentialScope(getPublicSessionId()),
+      reviewer ? PIT_REVIEWER_CREDENTIAL_PERMISSIONS : undefined
     ).getCredentials();
+  };
 
   const sandboxHandler = new SandboxHandler(
     messageRepository,

@@ -456,7 +456,11 @@ export async function handleCreateSession(
     sandboxSettings,
     spawnSource,
     // Only the GitHub bot's own service principal can mark a review session.
-    githubReview: spawnSource === "github-bot" && body.githubReview === true,
+    githubReview:
+      (spawnSource === "github-bot" && body.githubReview === true) ||
+      (ctx.principal?.kind === "personal-access-token" &&
+        body.pitReviewer === true &&
+        (env.PIT_POLICY ?? "").trim() !== ""),
     managedSkills: resolvedPin(managedSkillsManifest),
     providerAuth,
   };

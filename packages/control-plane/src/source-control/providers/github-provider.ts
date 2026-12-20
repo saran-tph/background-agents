@@ -41,6 +41,7 @@ import { classifyGitTreeEntry } from "./git-tree";
 import { listBranchesWithCache } from "../branch-cache";
 import {
   type GitHubAppConfig,
+  type InstallationTokenPermissions,
   getCachedInstallationToken,
   getCachedInstallationTokenWithExpiry,
   getInstallationTokenCacheKey,
@@ -1061,7 +1062,10 @@ export class GitHubSourceControlProvider implements SourceControlProvider {
     }
   }
 
-  async generateCredentialHelperAuth(scope: CredentialScope): Promise<CredentialHelperAuth> {
+  async generateCredentialHelperAuth(
+    scope: CredentialScope,
+    options?: { permissions?: InstallationTokenPermissions }
+  ): Promise<CredentialHelperAuth> {
     if (!this.appConfig) {
       throw new SourceControlProviderError(
         "GitHub App not configured - cannot generate credential helper auth",
@@ -1076,7 +1080,7 @@ export class GitHubSourceControlProvider implements SourceControlProvider {
           cacheStore: this.cacheStore,
           userAgent: this.userAgent,
         },
-        { scope, permissions: PIT_SANDBOX_TOKEN_PERMISSIONS }
+        { scope, permissions: options?.permissions ?? PIT_SANDBOX_TOKEN_PERMISSIONS }
       );
       return {
         username: "x-access-token",

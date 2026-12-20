@@ -1,3 +1,4 @@
+import type { InstallationTokenPermissions } from "../auth/github-app";
 import type { CredentialScope, SourceControlProvider } from "../source-control";
 import { SourceControlProviderError } from "../source-control/errors";
 import type { Logger } from "../logger";
@@ -23,13 +24,16 @@ export class ScmCredentialsService {
   constructor(
     private readonly provider: SourceControlProvider,
     private readonly log: Logger,
-    private readonly resolveCredentialScope: () => Promise<CredentialScope>
+    private readonly resolveCredentialScope: () => Promise<CredentialScope>,
+    private readonly permissions?: InstallationTokenPermissions
   ) {}
 
   async getCredentials(): Promise<ScmCredentialsResult> {
     try {
       const scope = await this.resolveCredentialScope();
-      const auth = await this.provider.generateCredentialHelperAuth(scope);
+      const auth = this.permissions
+        ? await this.provider.generateCredentialHelperAuth(scope, { permissions: this.permissions })
+        : await this.provider.generateCredentialHelperAuth(scope);
       if (
         !auth.username.trim() ||
         !auth.password.trim() ||
