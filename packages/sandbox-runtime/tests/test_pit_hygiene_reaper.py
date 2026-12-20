@@ -10,7 +10,22 @@ from sandbox_runtime.pit_hygiene.registry import Entry
 NOW = 10_000.0
 
 
-def p(pid, ppid, name, cmd=None, started=NOW - 600, pgid=None, rss=10.0, ports=(), cpu=0.0):
+AGENT_UID = 1000
+
+
+def p(
+    pid,
+    ppid,
+    name,
+    cmd=None,
+    started=NOW - 600,
+    pgid=None,
+    rss=10.0,
+    ports=(),
+    cpu=0.0,
+    exe="",
+    uid=AGENT_UID,
+):
     return Proc(
         pid=pid,
         ppid=ppid,
@@ -22,6 +37,8 @@ def p(pid, ppid, name, cmd=None, started=NOW - 600, pgid=None, rss=10.0, ports=(
         cpu_seconds=cpu,
         rss_mib=rss,
         listen_ports=frozenset(ports),
+        exe=exe,
+        uid=uid,
     )
 
 
@@ -46,7 +63,7 @@ def fake_sandbox():
             rss=400,
         ),
         p(23, 1, "chrome", ["chrome", "--headless"], started=NOW - 700, rss=500),
-        p(24, 1, "git", ["/usr/bin/git", "push"], started=NOW - 700),
+        p(24, 12, "git", ["/usr/bin/git", "push"], started=NOW - 700, exe="/usr/bin/git"),
     ]
     return {r.pid: r for r in rows}
 
@@ -62,6 +79,7 @@ CTX = Context(
     cpu_rate_cores=0.0,
     cpu_over_seconds=0.0,
     own_pid=999,
+    uid=AGENT_UID,
 )
 
 
@@ -75,6 +93,34 @@ def test_task_end_kills_every_leak_and_spares_the_allowlist():
     assert killed == {20, 21, 22, 23}
     assert not killed & {1, 10, 11, 12, 13, 14, 24}
     assert all(k.code == "PROCESS_REAPED" for k in kills)
+
+
+def test_a_copied_binary_named_gh_with_a_port_is_reaped():
+    rows = fake_sandbox()
+    rows[57] = p(57, 12, "gh", ["gh", "serve"], started=NOW - 700, ports=(8443,), exe="/tmp/gh")
+    assert 57 in killed_pids(decide(rows, HygieneConfig(), CTX, mode="task_end"))
+
+
+def test_a_git_named_binary_outside_the_system_path_is_reaped():
+    rows = fake_sandbox()
+    rows[58] = p(
+        58, 12, "git-x", ["git-x", "serve"], started=NOW - 700, ports=(8444,), exe="/tmp/git-x"
+    )
+    assert 58 in killed_pids(decide(rows, HygieneConfig(), CTX, mode="task_end"))
+
+
+def test_a_system_gh_owned_by_another_uid_is_not_exempt():
+    rows = fake_sandbox()
+    rows[59] = p(
+        59, 12, "gh", ["gh", "serve"], started=NOW - 700, ports=(8445,), exe="/usr/bin/gh", uid=0
+    )
+    assert 59 in killed_pids(decide(rows, HygieneConfig(), CTX, mode="task_end"))
+
+
+def test_an_orphaned_system_git_is_not_exempt():
+    rows = fake_sandbox()
+    rows[60] = p(60, 1, "git", ["git", "fetch"], started=NOW - 700, exe="/usr/bin/git")
+    assert 60 in killed_pids(decide(rows, HygieneConfig(), CTX, mode="task_end"))
 
 
 def test_task_end_kills_a_server_still_under_the_harness():

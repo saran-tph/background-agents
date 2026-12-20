@@ -35,6 +35,7 @@ class Proc:
     rss_mib: float
     listen_ports: frozenset[int]
     exe: str = ""
+    uid: int = -1
 
     @property
     def exe_name(self) -> str:
@@ -123,8 +124,13 @@ class ProcfsSource:
                 exe = str((entry / "exe").readlink())
             except OSError:
                 exe = ""
+            try:
+                uid = entry.stat().st_uid
+            except OSError:
+                continue
             out[st.pid] = Proc(
                 exe=exe,
+                uid=uid,
                 pid=st.pid,
                 ppid=st.ppid,
                 pgid=st.pgid,

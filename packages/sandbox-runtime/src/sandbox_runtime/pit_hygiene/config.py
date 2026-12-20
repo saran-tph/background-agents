@@ -30,7 +30,7 @@ BROWSER_PATTERNS = (
     r"playwright",
     r"agent-browser",
 )
-ALLOW_EXECUTABLES = (r"git(-.*)?", r"ssh", r"gh")
+ALLOW_EXECUTABLES = (r"/usr/bin/git", r"/usr/bin/ssh", r"/usr/bin/gh")
 SERVICE_EXECUTABLES = (
     r"code-server",
     r"ttyd",

@@ -34,6 +34,7 @@ class Context:
     cpu_rate_cores: float
     cpu_over_seconds: float
     own_pid: int
+    uid: int
 
 
 @dataclass(frozen=True)
@@ -60,8 +61,10 @@ def _matches(patterns: tuple[str, ...], proc: Proc) -> bool:
     return any(re.search(pat, text) for pat in patterns)
 
 
-def _allowed(cfg: HygieneConfig, proc: Proc) -> bool:
-    return any(re.fullmatch(pat, proc.exe_name) for pat in cfg.allow_executables)
+def _allowed(cfg: HygieneConfig, proc: Proc, ctx: Context) -> bool:
+    if not proc.exe or proc.uid != ctx.uid:
+        return False
+    return any(re.fullmatch(pat, proc.exe) for pat in cfg.allow_executables)
 
 
 def _service_name(cfg: HygieneConfig, proc: Proc) -> bool:
@@ -109,10 +112,16 @@ def _protected(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context) -> set[
     for pid in service_roots(table, cfg, ctx):
         keep.add(pid)
         keep |= tree_descendants(table, pid)
-    keep.update(
-        pid for pid, proc in table.items() if _allowed(cfg, proc) or _harness_module(cfg, proc, ctx)
-    )
+    keep.update(pid for pid, proc in table.items() if _harness_module(cfg, proc, ctx))
     return keep
+
+
+def _exempt(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context) -> set[int]:
+    return {
+        pid
+        for pid, proc in table.items()
+        if _allowed(cfg, proc, ctx) and not _is_orphan(table, pid, ctx.harness_pid)
+    }
 
 
 def _is_orphan(table: dict[int, Proc], pid: int, harness_pid: int) -> bool:
@@ -124,7 +133,12 @@ def _oldest_first(groups: list[list[Proc]]) -> list[list[Proc]]:
 
 
 def _tick(
-    table: dict[int, Proc], zone: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mark
+    table: dict[int, Proc],
+    zone: dict[int, Proc],
+    cfg: HygieneConfig,
+    ctx: Context,
+    mark,
+    exempt: set[int],
 ) -> None:
     registered = _registered(table, ctx)
     chosen: set[int] = set()
@@ -170,7 +184,7 @@ def _tick(
         for m in g:
             pick(m.pid, "port_cap", BUDGET)
 
-    remaining = live_groups()
+    remaining = [g for g in live_groups() if not any(m.pid in exempt for m in g)]
     if remaining and sum(m.rss_mib for g in remaining for m in g) > cfg.agent_memory_mib:
         for m in max(remaining, key=lambda g: sum(m.rss_mib for m in g)):
             pick(m.pid, "memory_budget", BUDGET)
@@ -203,13 +217,17 @@ def _task_end(
 
 def decide(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mode: Mode) -> list[Kill]:
     keep = _protected(table, cfg, ctx)
+    exempt = _exempt(table, cfg, ctx)
     zone = {pid: pr for pid, pr in table.items() if pid not in keep}
     chosen: dict[int, tuple[str, str]] = {}
 
     def mark(pid: int, reason: str, code: str) -> None:
         chosen.setdefault(pid, (reason, code))
 
-    (_task_end if mode == "task_end" else _tick)(table, zone, cfg, ctx, mark)
+    if mode == "task_end":
+        _task_end(table, zone, cfg, ctx, mark)
+    else:
+        _tick(table, zone, cfg, ctx, mark, exempt)
 
     kills: list[Kill] = []
     seen: set[int] = set()
@@ -293,6 +311,7 @@ class Reaper:
             cpu_rate_cores=0.0,
             cpu_over_seconds=0.0,
             own_pid=os.getpid(),
+            uid=os.getuid(),
         )
         stale = {e.pid for e in entries if e.pid not in table or not e.matches(table[e.pid])}
         if stale:
