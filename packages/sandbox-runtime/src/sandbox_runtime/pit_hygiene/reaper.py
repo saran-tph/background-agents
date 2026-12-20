@@ -1,12 +1,18 @@
 from __future__ import annotations
 
+import os
 import re
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal
+from pathlib import Path
+from typing import Any, Literal
 
+from .audit import AuditLog
 from .config import HygieneConfig
-from .procfs import Proc, tree_descendants
-from .registry import Entry
+from .procfs import Proc, ProcSource, tree_descendants
+from .registry import Entry, Registry
+from .signals import terminate
 
 Mode = Literal["task_end", "tick"]
 REAPED = "PROCESS_REAPED"
@@ -66,7 +72,7 @@ def _ancestors(table: dict[int, Proc], pid: int) -> list[int]:
 def _protected(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context) -> set[int]:
     keep = {1, ctx.supervisor_pid, ctx.bridge_pid, ctx.harness_pid, ctx.own_pid, *ctx.baseline}
     keep.update(_ancestors(table, ctx.supervisor_pid))
-    for pid in (*ctx.service_pids, ctx.own_pid):
+    for pid in ctx.service_pids:
         keep.add(pid)
         keep |= tree_descendants(table, pid)
     keep.update(pid for pid, proc in table.items() if _allowed(cfg, proc))
@@ -179,3 +185,83 @@ def decide(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mode: Mode)
         )
         seen |= pids
     return kills
+
+
+class Reaper:
+    def __init__(
+        self,
+        *,
+        source: ProcSource,
+        config: HygieneConfig,
+        audit: AuditLog,
+        supervisor_pid: int,
+        bridge_pid: int,
+        harness_pid: int,
+        service_pids: frozenset[int],
+        baseline: frozenset[int],
+        hygiene_dir: Path,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self.config = config
+        self._source = source
+        self._audit = audit
+        self._pids = (supervisor_pid, bridge_pid, harness_pid)
+        self._service_pids = service_pids
+        self.baseline = baseline
+        self._registry = Registry(hygiene_dir)
+        self._clock = clock
+        self._prev: tuple[float, float] | None = None
+        self._over_since: float | None = None
+
+    def _cpu(self, table: dict[int, Proc], now: float) -> tuple[float, float]:
+        total = sum(p.cpu_seconds for pid, p in table.items() if pid not in self.baseline)
+        prev, self._prev = self._prev, (now, total)
+        if prev is None or now <= prev[0]:
+            return 0.0, 0.0
+        rate = max(0.0, (total - prev[1]) / (now - prev[0]))
+        if rate <= self.config.agent_cpu_cores:
+            self._over_since = None
+            return rate, 0.0
+        if self._over_since is None:
+            self._over_since = prev[0]
+        return rate, now - self._over_since
+
+    def sweep(self, mode: Mode) -> list[dict[str, Any]]:
+        table = self._source.snapshot()
+        now = self._clock()
+        rate, over = self._cpu(table, now)
+        supervisor, bridge, harness = self._pids
+        ctx = Context(
+            supervisor_pid=supervisor,
+            bridge_pid=bridge,
+            harness_pid=harness,
+            service_pids=self._service_pids,
+            baseline=self.baseline,
+            registry=tuple(self._registry.entries()),
+            now=now,
+            cpu_rate_cores=rate,
+            cpu_over_seconds=over,
+            own_pid=os.getpid(),
+        )
+        records: list[dict[str, Any]] = []
+        for kill in decide(table, self.config, ctx, mode):
+            steps = terminate(kill.pids, pgid=kill.pgid, term_grace_seconds=self.config.term_grace_seconds)
+            members = [table[p] for p in kill.pids if p in table]
+            records.append(
+                self._audit.append(
+                    {
+                        "mode": mode,
+                        "code": kill.code,
+                        "reason": kill.reason,
+                        "pids": sorted(kill.pids),
+                        "names": list(kill.names),
+                        "steps": steps,
+                        "rss_mib": round(sum(m.rss_mib for m in members), 1),
+                        "lifetime_s": round(max((now - m.started_at for m in members), default=0.0), 1),
+                    }
+                )
+            )
+        killed = {p for r in records for p in r["pids"]}
+        if killed:
+            self._registry.remove_pids(killed)
+        return records
