@@ -4,8 +4,9 @@
 
 import type { Principal } from "../auth/principal";
 import type { RequestContext } from "../http/request-context";
-import { HttpError } from "../http/responses";
+import { error as mediaError, HttpError } from "../http/responses";
 import type { Env } from "../types";
+import type { ObjectStorage } from "../storage/object-storage";
 import type { Logger } from "../logger";
 import type { PermissionId } from "@open-inspect/shared/rbac";
 import type { PersonalAccessTokenGrantablePermission } from "@open-inspect/shared/types/personal-access-tokens";
@@ -23,6 +24,12 @@ import {
 
 export type { AutomationRouteAdmission, RequestContext } from "../http/request-context";
 export { error, HttpError, json } from "../http/responses";
+
+export const MEDIA_DISABLED_MESSAGE = "Media uploads are disabled on this deployment";
+
+export function mediaStorageOrDisabled(env: Env): ObjectStorage | Response {
+  return env.MEDIA_BUCKET ?? mediaError(MEDIA_DISABLED_MESSAGE, 501);
+}
 
 /**
  * Outcome of preparing a route's actor claims. For an unknown actor a rejected

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { SESSION_ATTACHMENT_MAX_REQUEST_BYTES } from "../media";
 import type { Env } from "../types";
-import { handleAttachmentPost } from "./session-attachments";
+import { handleAttachmentGet, handleAttachmentPost } from "./session-attachments";
 import type { RequestContext } from "./shared";
 import type { SqlDatabase } from "../db/sql-database";
 import { TEST_BACKGROUND_TASK_CONTEXT, fakeSessionRuntimeDispatch } from "../router.test-support";
@@ -64,6 +64,31 @@ function oversizedStreamingUploadRequest(): Request {
 }
 
 describe("session attachment routes", () => {
+  it("answers 501 when the deployment has no media bucket", async () => {
+    const fetch = vi.fn(async () => Response.json({ status: "ok" }));
+    const env = { SESSION: fakeSessionRuntimeDispatch(fetch) } as unknown as Env;
+
+    const upload = await handleAttachmentPost(
+      attachmentUploadRequest(),
+      env,
+      { id: "session-1" },
+      withSessionRuntime(env, createContext())
+    );
+    const download = await handleAttachmentGet(
+      new Request("https://test.local/sessions/session-1/attachments/a"),
+      env,
+      { id: "session-1", attachmentId: "0123456789abcdef0123456789abcdef" },
+      withSessionRuntime(env, createContext())
+    );
+
+    expect(upload.status).toBe(501);
+    expect(download.status).toBe(501);
+    await expect(upload.json()).resolves.toEqual({
+      error: "Media uploads are disabled on this deployment",
+    });
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
   it("bounds streamed requests when Content-Length is unavailable", async () => {
     const fetch = vi.fn(async () => Response.json({ status: "ok" }));
     const { env, put } = createEnv(fetch);

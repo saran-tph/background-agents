@@ -470,7 +470,7 @@ describe("HTTP session access by enforcement mode", () => {
         (SELECT COUNT(*) FROM participants) AS participants`;
       const before = await queryDO(stub, countsSql);
       const runtime = vi.spyOn(env.SESSION, "get");
-      const storage = vi.spyOn(env.MEDIA_BUCKET, "put");
+      const storage = vi.spyOn(env.MEDIA_BUCKET!, "put");
       const enroll = vi.spyOn(UserStore.prototype, "resolveOrCreateUser");
       for (const state of ["rebound", "dual-member", "unbound"] as const) {
         if (state === "rebound") {
@@ -515,7 +515,7 @@ describe("HTTP session access by enforcement mode", () => {
         .run();
       await bindSlackChannel(team.id);
       const runtime = vi.spyOn(env.SESSION, "get");
-      const storage = vi.spyOn(env.MEDIA_BUCKET, "put");
+      const storage = vi.spyOn(env.MEDIA_BUCKET!, "put");
       const enroll = vi.spyOn(UserStore.prototype, "resolveOrCreateUser");
       for (const resource of SLACK_WRITES) {
         const response = await slackWrite(
@@ -535,7 +535,7 @@ describe("HTTP session access by enforcement mode", () => {
       const sessionRead = vi.spyOn(SessionIndexStore.prototype, "get");
       const enroll = vi.spyOn(UserStore.prototype, "resolveOrCreateUser");
       const runtime = vi.spyOn(env.SESSION, "get");
-      const storage = vi.spyOn(env.MEDIA_BUCKET, "put");
+      const storage = vi.spyOn(env.MEDIA_BUCKET!, "put");
       for (const query of [
         "",
         "?channel=",
@@ -562,7 +562,7 @@ describe("HTTP session access by enforcement mode", () => {
 
     it("retains the scope code for missing sessions and either authority read failure", async () => {
       const runtime = vi.spyOn(env.SESSION, "get");
-      const storage = vi.spyOn(env.MEDIA_BUCKET, "put");
+      const storage = vi.spyOn(env.MEDIA_BUCKET!, "put");
       const enroll = vi.spyOn(UserStore.prototype, "resolveOrCreateUser");
       for (const authority of [null, TeamChannelBindingStore, SessionIndexStore]) {
         const read = authority

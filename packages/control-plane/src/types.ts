@@ -140,8 +140,8 @@ export interface Platform {
   SESSION: SessionRuntimeDispatch;
   /** Short-lived cache for the /repos listing. */
   REPOS_CACHE: CacheStore;
-  /** Media artifacts: screenshots, uploads, session media. */
-  MEDIA_BUCKET: ObjectStorage;
+  /** Media artifacts: screenshots, uploads, session media. Absent when the deployment runs without a media bucket. */
+  MEDIA_BUCKET?: ObjectStorage;
   /** EC2 control for the `ec2` sandbox provider; the Node host supplies it when that provider is selected. */
   EC2_SANDBOXES?: Ec2SandboxApi;
   /** The slack-bot service, when deployed. */

@@ -117,7 +117,7 @@ describe("session media routes", () => {
     expect(body.artifactId).toBeTruthy();
     expect(body.objectKey).toBe(`sessions/${sessionName}/media/${body.artifactId}.png`);
 
-    const object = await env.MEDIA_BUCKET.get(body.objectKey);
+    const object = await env.MEDIA_BUCKET!.get(body.objectKey);
     expect(object).not.toBeNull();
     expect(object?.httpMetadata?.contentType).toBe("image/png");
 
@@ -191,7 +191,7 @@ describe("session media routes", () => {
     expect(body.artifactId).toBeTruthy();
     expect(body.objectKey).toBe(`sessions/${sessionName}/media/${body.artifactId}.mp4`);
 
-    const object = await env.MEDIA_BUCKET.get(body.objectKey);
+    const object = await env.MEDIA_BUCKET!.get(body.objectKey);
     expect(object).not.toBeNull();
     expect(object?.httpMetadata?.contentType).toBe("video/mp4");
 
@@ -404,7 +404,7 @@ describe("session media routes", () => {
     });
     const uploadBody = await uploadResponse.json<{ artifactId: string; objectKey: string }>();
 
-    await env.MEDIA_BUCKET.delete(uploadBody.objectKey);
+    await env.MEDIA_BUCKET!.delete(uploadBody.objectKey);
 
     const response = await serviceFetch(
       `https://test.local/sessions/${sessionName}/media/${uploadBody.artifactId}`
@@ -420,7 +420,7 @@ describe("session media routes", () => {
     await seedProcessingMessage(stub, "msg-1");
 
     const objectKey = `sessions/${sessionName}/media/artifact-legacy.png`;
-    await env.MEDIA_BUCKET.put(objectKey, PNG_SIGNATURE, {
+    await env.MEDIA_BUCKET!.put(objectKey, PNG_SIGNATURE, {
       httpMetadata: { contentType: "image/png" },
     });
 

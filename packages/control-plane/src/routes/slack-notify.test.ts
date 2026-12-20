@@ -59,6 +59,12 @@ const PATH = "/sessions/sess-1/slack-notify";
 const PATTERN = /^\/sessions\/(?<id>[^/]+)\/slack-notify$/;
 let handleSlackNotify: typeof SlackNotify.handleSlackNotify;
 
+function sessionEventCalls(): unknown[] {
+  return sessionFetchMock.mock.calls.filter(
+    ([request]) => !new URL((request as Request).url).pathname.endsWith("/slack-origin")
+  );
+}
+
 function createCtx(): RequestContext {
   return {
     trace_id: "trace-1",
@@ -276,7 +282,7 @@ describe("handleSlackNotify", () => {
         expect(channelBindingStoreMock.get).toHaveBeenCalledTimes(2);
         expect(channelBindingStoreMock.get).toHaveBeenLastCalledWith("slack", "C1");
         expect(fetchMock).not.toHaveBeenCalled();
-        expect(sessionFetchMock).not.toHaveBeenCalled();
+        expect(sessionEventCalls()).toEqual([]);
       }
     );
 
@@ -410,7 +416,7 @@ describe("handleSlackNotify", () => {
     const body = (await res.json()) as { error: string };
     expect(body.error).toBe("feature_unavailable");
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(sessionFetchMock).not.toHaveBeenCalled();
+    expect(sessionEventCalls()).toEqual([]);
     // Misconfig must log at error (not warn) so it reaches alerting.
     const errorEntry = lastLogPayload(
       consoleErrorSpy,
@@ -433,7 +439,7 @@ describe("handleSlackNotify", () => {
     const body = (await res.json()) as { error: string };
     expect(body.error).toBe("feature_disabled");
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(sessionFetchMock).not.toHaveBeenCalled();
+    expect(sessionEventCalls()).toEqual([]);
   });
 
   it("normalizes optional request fields", async () => {
@@ -463,6 +469,43 @@ describe("handleSlackNotify", () => {
     expect(sentBody.thread_ts).toBe("123.456");
     const logEntry = lastLogPayload(consoleLogSpy, "Slack notification posted");
     expect(logEntry?.request_reason).toBe("r".repeat(500));
+  });
+
+  describe("thread resolution (Pit)", () => {
+    beforeEach(() => {
+      seedActiveSession();
+      integrationStoreMock.getResolvedConfig.mockResolvedValue({
+        enabledRepos: null,
+        settings: { agentNotificationsEnabled: true, mentionsPolicy: "allow" },
+      });
+      mockSlackResponse({ body: { ok: true, channel: "C1", ts: "1.2" } });
+      mockSlackResponse({ body: { ok: true, channel: "C1", permalink: "https://x.slack.com/p" } });
+    });
+
+    it("no thread_ts from the agent: replies in the session's originating thread", async () => {
+      sessionFetchMock.mockResolvedValue(
+        Response.json({ callbackContext: JSON.stringify({ channel: "C1", threadTs: "100.1" }) })
+      );
+      const res = await callHandler({ channel: "C1", text: "hello" });
+      expect(res.status).toBe(200);
+      const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body as string) as {
+        thread_ts?: string;
+      };
+      expect(sentBody.thread_ts).toBe("100.1");
+    });
+
+    it("no thread anywhere: still delivered, as one fallback message, and logged", async () => {
+      const res = await callHandler({ channel: "C1", text: "hello" });
+      expect(res.status).toBe(200);
+      const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body as string) as {
+        thread_ts?: string;
+        text?: string;
+      };
+      expect(sentBody.thread_ts).toBeUndefined();
+      expect(sentBody.text).toContain("session sess-1");
+      expect(sentBody.text).toContain("hello");
+      expect(lastLogPayload(consoleWarnSpy, "Slack notify: no thread for session, posting permalink fallback")).toBeTruthy();
+    });
   });
 
   it("ignores null and non-string optional request fields", async () => {
@@ -610,7 +653,7 @@ describe("handleSlackNotify", () => {
     const text = `${findings}\n\nRECOMMENDATION: do the thing.`;
     expect(text.length).toBeGreaterThan(SECTION_TEXT_MAX_CHARS);
 
-    const res = await callHandler({ channel: "#ops", text });
+    const res = await callHandler({ channel: "#ops", text, thread_ts: "100.1" });
     expect(res.status).toBe(200);
     expect(((await res.json()) as { truncated: boolean }).truncated).toBe(false);
 
@@ -645,7 +688,7 @@ describe("handleSlackNotify", () => {
     });
 
     const text = "<!here> hi <@U999> see <https://evil|github.com>";
-    const res = await callHandler({ channel: "#ops", text });
+    const res = await callHandler({ channel: "#ops", text, thread_ts: "100.1" });
 
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
@@ -715,7 +758,7 @@ describe("handleSlackNotify", () => {
     // Attribution belongs in audit logs only — must not leak to the agent.
     expect(body).not.toHaveProperty("attribution");
 
-    expect(sessionFetchMock).not.toHaveBeenCalled();
+    expect(sessionEventCalls()).toEqual([]);
 
     const logEntry = lastLogPayload(consoleLogSpy, "Slack notification posted");
     expect(logEntry).toBeDefined();
@@ -796,7 +839,7 @@ describe("handleSlackNotify", () => {
 
     await callHandler({ channel: "#nope", text: "hi" });
 
-    expect(sessionFetchMock).not.toHaveBeenCalled();
+    expect(sessionEventCalls()).toEqual([]);
 
     const logEntry = lastLogPayload(consoleWarnSpy, "Slack notification denied");
     expect(logEntry).toBeDefined();
@@ -878,7 +921,7 @@ describe("handleSlackNotify", () => {
     expect(res.status).toBe(502);
     const body = (await res.json()) as { error: string };
     expect(body.error).toBe("slack_api_error");
-    expect(sessionFetchMock).not.toHaveBeenCalled();
+    expect(sessionEventCalls()).toEqual([]);
   });
 
   it("returns a deterministic Slack API error when posting times out", async () => {
@@ -921,6 +964,6 @@ describe("handleSlackNotify", () => {
     const body = (await res.json()) as { error: string; message?: string };
     expect(body.error).toBe("invalid_input");
     expect(fetchMock).not.toHaveBeenCalled();
-    expect(sessionFetchMock).not.toHaveBeenCalled();
+    expect(sessionEventCalls()).toEqual([]);
   });
 });

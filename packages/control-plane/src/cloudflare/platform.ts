@@ -29,7 +29,7 @@ export interface WorkerBindings extends EnvConfig, JobQueueBindings {
   LINEAR_BOT?: Fetcher;
   AUTOFIX_DLQ?: Queue<unknown>;
   DB: D1Database;
-  MEDIA_BUCKET: R2Bucket;
+  MEDIA_BUCKET?: R2Bucket;
 }
 
 /**
@@ -61,7 +61,7 @@ export function createCloudflareEnv(bindings: WorkerBindings): Env {
     DB,
     SESSION: createDurableObjectSessionRuntimeDispatch(SESSION, { locationHint }),
     REPOS_CACHE: createKvCacheStore(REPOS_CACHE),
-    MEDIA_BUCKET: new R2ObjectStorage(MEDIA_BUCKET),
+    MEDIA_BUCKET: MEDIA_BUCKET ? new R2ObjectStorage(MEDIA_BUCKET) : undefined,
     SLACK_BOT,
     LINEAR_BOT,
     AUTOFIX_QUEUE,

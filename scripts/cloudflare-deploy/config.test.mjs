@@ -107,6 +107,11 @@ test("an imported media bucket name is honoured", () => {
   assert.equal(cp.r2_buckets[0].bucket_name, "legacy-media");
 });
 
+test("ENABLE_MEDIA_BUCKET=false leaves the control plane without an R2 binding", () => {
+  const cp = worker(plan({ ENABLE_MEDIA_BUCKET: "false" }), "control-plane").wrangler;
+  assert.equal("r2_buckets" in cp, false);
+});
+
 test("a missing KV namespace points at the Terraform apply", () => {
   const s = settings();
   assert.throws(() => planWorkers(s, resources(s, { kvIds: {} })), /Run the Terraform apply/);

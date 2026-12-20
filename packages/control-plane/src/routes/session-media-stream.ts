@@ -13,7 +13,12 @@ import {
   createStoredObjectResponse,
 } from "./responses/stored-object-response";
 import { getSessionArtifactFromRuntime } from "./session-media-artifacts";
-import { error, GITHUB_USER_OR_SERVICE_ROUTE, requireSession } from "./shared";
+import {
+  error,
+  GITHUB_USER_OR_SERVICE_ROUTE,
+  mediaStorageOrDisabled,
+  requireSession,
+} from "./shared";
 import { type SessionRouteContext, dispatchSession } from "./session-route";
 const logger = createLogger("router:session-media");
 
@@ -60,7 +65,8 @@ export async function handleMediaGet(
   if (!sessionId || !artifactId) {
     return error("Session ID and artifact ID are required", 400);
   }
-  const storage = env.MEDIA_BUCKET;
+  const storage = mediaStorageOrDisabled(env);
+  if (storage instanceof Response) return storage;
   if (!/^[A-Za-z0-9-]+$/.test(artifactId)) {
     return error("Invalid artifact ID", 400);
   }

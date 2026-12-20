@@ -13,7 +13,9 @@ import {
   listChannels,
   openView,
   postBlocks,
+  postEphemeral,
   postMessage,
+  postProjectNotice,
   publishView,
   removeReaction,
   updateMessage,
@@ -160,7 +162,7 @@ describe("postMessage", () => {
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(jsonResponse({ ok: true, channel: "C123", ts: "1700000000.000100" }));
 
-    const result = await postMessage("xoxb-token", "C123", "hello");
+    const result = await postMessage("xoxb-token", "C123", "hello", { thread_ts: "1700000000.000100" });
 
     expect(result.ok).toBe(true);
     expect(result.ts).toBe("1700000000.000100");
@@ -195,7 +197,7 @@ describe("postMessage", () => {
       jsonResponse({ ok: false, error: "channel_not_found" })
     );
 
-    const result = await postMessage("xoxb-token", "C404", "hi");
+    const result = await postMessage("xoxb-token", "C404", "hi", { thread_ts: "1700000000.000100" });
     expect(result.ok).toBe(false);
     expect(result.error).toBe("channel_not_found");
   });
@@ -208,7 +210,7 @@ describe("postMessage", () => {
       })
     );
 
-    const result = await postMessage("xoxb-token", "C123", "hi");
+    const result = await postMessage("xoxb-token", "C123", "hi", { thread_ts: "1700000000.000100" });
     expect(result.ok).toBe(false);
     expect(result.error).toBe("ratelimited");
     expect(result.retryAfter).toBe(30);
@@ -219,7 +221,7 @@ describe("postMessage", () => {
       new Response("Internal server error", { status: 503 })
     );
 
-    const result = await postMessage("xoxb-token", "C123", "hi");
+    const result = await postMessage("xoxb-token", "C123", "hi", { thread_ts: "1700000000.000100" });
     expect(result.ok).toBe(false);
     expect(result.error).toBe("http_503");
   });
@@ -232,7 +234,7 @@ describe("postMessage", () => {
       })
     );
 
-    const result = await postMessage("xoxb-token", "C123", "hi");
+    const result = await postMessage("xoxb-token", "C123", "hi", { thread_ts: "1700000000.000100" });
     expect(result.ok).toBe(false);
     expect(result.error).toBe("invalid_response");
   });
@@ -240,7 +242,7 @@ describe("postMessage", () => {
   it("on a partial Slack envelope returns invalid_response", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(jsonResponse({ error: "missing_ok" }));
 
-    const result = await postMessage("xoxb-token", "C123", "hi");
+    const result = await postMessage("xoxb-token", "C123", "hi", { thread_ts: "1700000000.000100" });
     expect(result.ok).toBe(false);
     expect(result.error).toBe("invalid_response");
   });
@@ -248,7 +250,7 @@ describe("postMessage", () => {
   it("rejects malformed Slack error envelopes", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(jsonResponse({ ok: false, error: null }));
 
-    const result = await postMessage("xoxb-token", "C123", "hi");
+    const result = await postMessage("xoxb-token", "C123", "hi", { thread_ts: "1700000000.000100" });
     expect(result.ok).toBe(false);
     expect(result.error).toBe("invalid_response");
   });
@@ -258,7 +260,7 @@ describe("postMessage", () => {
     // ts; the endpoint's schema is what makes the success arm mean something.
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(jsonResponse({ ok: true }));
 
-    const result = await postMessage("xoxb-token", "C123", "hi");
+    const result = await postMessage("xoxb-token", "C123", "hi", { thread_ts: "1700000000.000100" });
     expect(result.ok).toBe(false);
     expect(result.error).toBe("invalid_response");
   });
@@ -268,7 +270,7 @@ describe("postMessage", () => {
       jsonResponse({ ok: true, channel: "C123", ts: 1700000000 })
     );
 
-    const result = await postMessage("xoxb-token", "C123", "hi");
+    const result = await postMessage("xoxb-token", "C123", "hi", { thread_ts: "1700000000.000100" });
     expect(result.ok).toBe(false);
     expect(result.error).toBe("invalid_response");
   });
@@ -276,7 +278,7 @@ describe("postMessage", () => {
   it("on fetch network error returns a typed error rather than throwing", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new TypeError("fetch failed"));
 
-    const result = await postMessage("xoxb-token", "C123", "hi");
+    const result = await postMessage("xoxb-token", "C123", "hi", { thread_ts: "1700000000.000100" });
     expect(result.ok).toBe(false);
     expect(result.error).toBe("network_error");
   });
@@ -303,6 +305,102 @@ describe("postBlocks", () => {
     expect(body).not.toHaveProperty("text");
     expect(body.blocks).toEqual(blocks);
     expect(body.thread_ts).toBe("1699999999.000100");
+  });
+});
+
+describe("postMessage thread requirement (Pit)", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const bodyOf = (spy: ReturnType<typeof vi.spyOn>, n: number) =>
+    JSON.parse(String((spy.mock.calls[n] as [string, RequestInit])[1]?.body ?? "{}")) as Record<
+      string,
+      unknown
+    >;
+
+  it("sends thread_ts to Slack", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse({ ok: true, channel: "C1", ts: "1.2" }));
+    await postMessage("xoxb", "C1", "hi", { thread_ts: "9.9" });
+    expect(bodyOf(fetchSpy, 0).thread_ts).toBe("9.9");
+  });
+
+  it.each([undefined, ""])(
+    "thread_ts %j: one channel message with context, no thread, no silent drop",
+    async (ts) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(jsonResponse({ ok: true, channel: "C1", ts: "5.5" }));
+      const res = await postMessage("xoxb", "C1", "the plan", {
+        thread_ts: ts as unknown as string,
+        context: "Request: fix login",
+      });
+      expect(res.ok).toBe(true);
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      const body = bodyOf(fetchSpy, 0);
+      expect(body.thread_ts).toBeUndefined();
+      expect(String(body.text)).toContain("could not reply in the request thread");
+      expect(String(body.text)).toContain("Request: fix login");
+      expect(String(body.text)).toContain("the plan");
+    }
+  );
+
+  it("Slack rejects the thread twice: retry once in the thread, then fallback with the permalink", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse({ ok: false, error: "thread_not_found" }))
+      .mockResolvedValueOnce(jsonResponse({ ok: false, error: "thread_not_found" }))
+      .mockResolvedValueOnce(
+        jsonResponse({ ok: true, permalink: "https://x.slack.com/archives/C1/p100", channel: "C1" })
+      )
+      .mockResolvedValueOnce(jsonResponse({ ok: true, channel: "C1", ts: "6.6" }));
+    const res = await postMessage("xoxb", "C1", "done", { thread_ts: "100.1" });
+    expect(res.ok).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+    expect(bodyOf(fetchSpy, 0).thread_ts).toBe("100.1");
+    expect(bodyOf(fetchSpy, 1).thread_ts).toBe("100.1");
+    const last = bodyOf(fetchSpy, 3);
+    expect(last.thread_ts).toBeUndefined();
+    expect(String(last.text)).toContain("https://x.slack.com/archives/C1/p100");
+  });
+
+  it("second attempt succeeds in the thread: no fallback", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse({ ok: false, error: "internal_error" }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true, channel: "C1", ts: "7.7" }));
+    expect((await postMessage("xoxb", "C1", "x", { thread_ts: "100.1" })).ok).toBe(true);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["channel_not_found", "not_in_channel", "is_archived", "ratelimited"])(
+    "%s is not a thread problem: returned as is, nothing posted to the channel",
+    async (error) => {
+      const fetchSpy = vi
+        .spyOn(globalThis, "fetch")
+        .mockResolvedValue(jsonResponse({ ok: false, error }));
+      const res = await postMessage("xoxb", "C1", "x", { thread_ts: "100.1" });
+      expect(res).toMatchObject({ ok: false, error });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+    }
+  );
+
+  it("project notice is the one sanctioned channel message", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse({ ok: true, channel: "C1", ts: "8.8" }));
+    await postProjectNotice("xoxb", "C1", "daily cap reached");
+    expect(bodyOf(fetchSpy, 0).thread_ts).toBeUndefined();
+  });
+
+  it("ephemeral without a thread falls back to a thread-less ephemeral, never a channel message", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(jsonResponse({ ok: true, message_ts: "9.9" }));
+    await postEphemeral("xoxb", "C1", "U1", "hi", { thread_ts: "" });
+    expect(String(fetchSpy.mock.calls[0]![0])).toContain("chat.postEphemeral");
   });
 });
 

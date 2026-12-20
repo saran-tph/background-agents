@@ -113,6 +113,7 @@ export const SessionInternalPaths = {
   tunnelUrls: "/internal/tunnel-urls",
   spawnContext: "/internal/spawn-context",
   activePromptAuthor: "/internal/active-prompt-author",
+  slackOrigin: "/internal/slack-origin",
   memoryPromptContext: "/internal/memory-prompt-context",
   childSummary: "/internal/child-summary",
   parentPrompt: "/internal/parent-prompt",

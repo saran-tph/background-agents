@@ -898,7 +898,7 @@ def build_tools(client: ControlPlaneToolClient) -> list[ToolDefinition]:
                         },
                         "thread_ts": {
                             "type": "string",
-                            "description": "Optional Slack thread timestamp to reply within an existing thread.",
+                            "description": "Slack thread timestamp. Optional in the request channel (the server replies in the thread that started this session); give it for any other channel. Posts are thread replies; only if no thread can be found does the server post one channel message with a link to the original request.",
                         },
                         "reason": {
                             "type": "string",

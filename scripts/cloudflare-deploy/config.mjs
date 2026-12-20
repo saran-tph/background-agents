@@ -27,6 +27,7 @@ export const DEFAULTS = Object.freeze({
   ENABLE_SLACK_BOT: "true",
   ENABLE_GITHUB_BOT: "false",
   ENABLE_LINEAR_BOT: "false",
+  ENABLE_MEDIA_BUCKET: "true",
   ENABLE_SERVICE_BINDINGS: "true",
   UNSAFE_ALLOW_ALL_USERS: "false",
   APP_NAME: "Open-Inspect",
@@ -155,6 +156,7 @@ export function readSettings(env) {
     workerSubdomain: required("CLOUDFLARE_WORKER_SUBDOMAIN").trim(),
     zoneId: trimmed("CLOUDFLARE_ZONE_ID"),
     customDomain: trimmed("CLOUDFLARE_CUSTOM_DOMAIN"),
+    enableMediaBucket: bool("ENABLE_MEDIA_BUCKET"),
     r2MediaBucketName: trimmed("R2_MEDIA_BUCKET_NAME"),
     webPlatform: trimmed("WEB_PLATFORM"),
     sandboxProvider: trimmed("SANDBOX_PROVIDER"),
@@ -748,7 +750,9 @@ export function planWorkers(s, resources) {
       d1_databases: [
         { binding: "DB", database_id: resources.d1DatabaseId, database_name: n.d1Database },
       ],
-      r2_buckets: [{ binding: "MEDIA_BUCKET", bucket_name: n.mediaBucket }],
+      ...(s.enableMediaBucket
+        ? { r2_buckets: [{ binding: "MEDIA_BUCKET", bucket_name: n.mediaBucket }] }
+        : {}),
       queues: {
         producers: [
           { binding: "IMAGE_BUILD_FINALIZATION_QUEUE", queue: n.queues.imageBuildFinalization },

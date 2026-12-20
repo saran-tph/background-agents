@@ -24,7 +24,13 @@ import {
 import type { ObjectStorage } from "../storage/object-storage";
 import type { Env } from "../types";
 import { listSessionArtifactsFromRuntime, persistMediaArtifact } from "./session-media-artifacts";
-import { error, GITHUB_SANDBOX_FALLBACK_ROUTE, json, requireSession } from "./shared";
+import {
+  error,
+  GITHUB_SANDBOX_FALLBACK_ROUTE,
+  json,
+  mediaStorageOrDisabled,
+  requireSession,
+} from "./shared";
 import { type SessionRouteContext, dispatchSession } from "./session-route";
 
 function getRequiredFormString(value: MultipartFieldValue | null, name: string): string | Response {
@@ -48,7 +54,8 @@ export async function handleMediaUpload(
   ctx: SessionRouteContext
 ): Promise<Response> {
   const sessionId = params.id;
-  const storage = env.MEDIA_BUCKET;
+  const storage = mediaStorageOrDisabled(env);
+  if (storage instanceof Response) return storage;
 
   let formData: FormData;
   try {

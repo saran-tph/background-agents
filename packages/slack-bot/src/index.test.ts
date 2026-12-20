@@ -2539,10 +2539,11 @@ describe("POST /events", () => {
         expect.objectContaining({ channel: "C123", thread_ts: "111.222", text: reply }),
       ]);
       const requestCount = env.CONTROL_PLANE.fetch.mock.calls.length;
+      let nextTs = 444;
       for (const text of closed ? ["<@B123> again", "<@B123>"] : ["<@B123> authorized follow-up"]) {
         const next = makeCtx();
         await app.fetch(
-          slackEventRequest({ ...event, text, user: "U456", ts: "444.555" }),
+          slackEventRequest({ ...event, text, user: "U456", ts: `${nextTs++}.555` }),
           env,
           next
         );

@@ -543,6 +543,15 @@ export class MessageRepository {
     return rows[0] ?? null;
   }
 
+  getFirstSlackCallbackContext(): string | null {
+    const result = this.sql.exec(
+      `SELECT callback_context, source FROM messages
+       WHERE source = 'slack' AND callback_context IS NOT NULL
+       ORDER BY created_at ASC LIMIT 1`
+    );
+    return parseStorageRows(result.toArray(), messageCallbackContextRowSchema)[0]?.callback_context ?? null;
+  }
+
   createMessage(data: CreateMessageData): void {
     this.sql.exec(
       `INSERT INTO messages (

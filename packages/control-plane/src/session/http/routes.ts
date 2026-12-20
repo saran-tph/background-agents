@@ -55,6 +55,7 @@ export interface SessionInternalRouteHandlers {
   tunnelUrls: SessionInternalRouteHandler;
   spawnContext: SessionInternalRouteHandler;
   activePromptAuthor: SessionInternalRouteHandler;
+  slackOrigin: SessionInternalRouteHandler;
   memoryPromptContext: SessionInternalRouteHandler;
   childSummary: SessionInternalRouteHandler;
   parentPrompt: SessionInternalRouteHandler;
@@ -145,6 +146,7 @@ export function createSessionInternalRoutes(
       path: SessionInternalPaths.activePromptAuthor,
       handler: handlers.activePromptAuthor,
     },
+    { method: "GET", path: SessionInternalPaths.slackOrigin, handler: handlers.slackOrigin },
     {
       method: "GET",
       path: SessionInternalPaths.memoryPromptContext,

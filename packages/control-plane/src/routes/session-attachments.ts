@@ -52,6 +52,7 @@ import {
   GITHUB_SANDBOX_FALLBACK_ROUTE,
   GITHUB_USER_OR_SERVICE_ROUTE,
   json,
+  mediaStorageOrDisabled,
   requireSession,
 } from "./shared";
 import { type SessionRouteContext, dispatchSession } from "./session-route";
@@ -84,6 +85,8 @@ export async function handleAttachmentPost(
   ctx: SessionRouteContext
 ): Promise<Response> {
   const sessionId = params.id;
+  const storage = mediaStorageOrDisabled(env);
+  if (storage instanceof Response) return storage;
   if (sessionAttachmentRequestExceedsLimit(request)) {
     return error("Attachment request is too large", 413);
   }
@@ -137,7 +140,6 @@ export async function handleAttachmentPost(
 
   const attachmentId = generateId();
   const objectKey = buildSessionAttachmentObjectKey(sessionId, attachmentId);
-  const storage = env.MEDIA_BUCKET;
   const attachmentStorage = new SessionAttachmentStorageService(
     ctx.sessionRuntime,
     storage,
@@ -194,7 +196,8 @@ export async function handleAttachmentGet(
     return error("Invalid attachment ID", 400);
   }
 
-  const storage = env.MEDIA_BUCKET;
+  const storage = mediaStorageOrDisabled(env);
+  if (storage instanceof Response) return storage;
   const objectKey = buildSessionAttachmentObjectKey(sessionId, attachmentId);
   const rangeHeader = request.headers.get("Range");
   let body: ReadableStream;

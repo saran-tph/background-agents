@@ -253,28 +253,118 @@ export async function verifySlackSignature(
  */
 const postedMessagePayloadSchema = z.object({ channel: z.string(), ts: z.string() });
 
+const NOT_A_THREAD_PROBLEM = new Set([
+  "ratelimited",
+  "delivery_unknown",
+  "channel_not_found",
+  "not_in_channel",
+  "is_archived",
+  "invalid_auth",
+  "not_authed",
+  "account_inactive",
+  "token_revoked",
+  "token_expired",
+  "missing_scope",
+  "network_error",
+  "invalid_response",
+]);
+const FALLBACK_TEXT_MAX = 2500;
+
+function isNotThreadProblem(error: string): boolean {
+  return NOT_A_THREAD_PROBLEM.has(error) || error.startsWith("http_");
+}
+
+function hasThread(threadTs: string | undefined): threadTs is string {
+  return typeof threadTs === "string" && threadTs.length > 0;
+}
+
+type Posted = { channel: string; ts: string };
+
+async function postInThread(
+  token: string,
+  channel: string,
+  threadTs: string | undefined,
+  body: string,
+  context: string | undefined,
+  send: (ts: string) => Promise<SlackEnvelope<Posted>>,
+  signal?: AbortSignal
+): Promise<SlackEnvelope<Posted>> {
+  if (hasThread(threadTs)) {
+    let result = await send(threadTs);
+    if (result.ok || isNotThreadProblem(result.error)) return result;
+    result = await send(threadTs);
+    if (result.ok || isNotThreadProblem(result.error)) return result;
+  }
+  return postFallback(token, channel, threadTs, body, context, signal);
+}
+
+async function postFallback(
+  token: string,
+  channel: string,
+  threadTs: string | undefined,
+  body: string,
+  context: string | undefined,
+  signal?: AbortSignal
+): Promise<SlackEnvelope<Posted>> {
+  const link = hasThread(threadTs)
+    ? await getPermalink(token, channel, threadTs, { signal })
+    : null;
+  const where = link?.ok
+    ? ` Original message: ${link.permalink}`
+    : " The original request could not be linked.";
+  const text = `Pit: could not reply in the request thread.${context ? ` ${context}.` : ""}${where}\n${body.slice(0, FALLBACK_TEXT_MAX)}`;
+  // pit:allow-unthreaded:permalink-fallback
+  return slackPost(token, "chat.postMessage", postedMessagePayloadSchema, { channel, text }, signal);
+}
+
+export function postProjectNotice(
+  token: string,
+  channel: string,
+  text: string,
+  options?: { signal?: AbortSignal }
+): Promise<SlackEnvelope<Posted>> {
+  // pit:allow-unthreaded:project-notice
+  return slackPost(
+    token,
+    "chat.postMessage",
+    postedMessagePayloadSchema,
+    { channel, text },
+    options?.signal
+  );
+}
+
 export function postMessage(
   token: string,
   channel: string,
   text: string,
-  options?: {
-    thread_ts?: string;
+  options: {
+    thread_ts: string;
+    context?: string;
     blocks?: unknown[];
     reply_broadcast?: boolean;
     signal?: AbortSignal;
   }
 ): Promise<SlackEnvelope<{ channel: string; ts: string }>> {
-  return slackPost(
+  return postInThread(
     token,
-    "chat.postMessage",
-    postedMessagePayloadSchema,
-    {
-      channel,
-      text,
-      thread_ts: options?.thread_ts,
-      blocks: options?.blocks,
-      reply_broadcast: options?.reply_broadcast,
-    },
+    channel,
+    options?.thread_ts,
+    text,
+    options?.context,
+    (threadTs) =>
+      slackPost(
+        token,
+        "chat.postMessage",
+        postedMessagePayloadSchema,
+        {
+          channel,
+          text,
+          thread_ts: threadTs,
+          blocks: options.blocks,
+          reply_broadcast: options.reply_broadcast,
+        },
+        options.signal
+      ),
     options?.signal
   );
 }
@@ -283,22 +373,33 @@ export function postBlocks(
   token: string,
   channel: string,
   blocks: unknown[],
-  options?: {
-    thread_ts?: string;
+  options: {
+    thread_ts: string;
+    context?: string;
+    fallbackText?: string;
     reply_broadcast?: boolean;
     signal?: AbortSignal;
   }
 ): Promise<SlackEnvelope<{ channel: string; ts: string }>> {
-  return slackPost(
+  return postInThread(
     token,
-    "chat.postMessage",
-    postedMessagePayloadSchema,
-    {
-      channel,
-      blocks,
-      thread_ts: options?.thread_ts,
-      reply_broadcast: options?.reply_broadcast,
-    },
+    channel,
+    options?.thread_ts,
+    options?.fallbackText ?? "(message with formatted blocks; open the session for detail)",
+    options?.context,
+    (threadTs) =>
+      slackPost(
+        token,
+        "chat.postMessage",
+        postedMessagePayloadSchema,
+        {
+          channel,
+          blocks,
+          thread_ts: threadTs,
+          reply_broadcast: options.reply_broadcast,
+        },
+        options.signal
+      ),
     options?.signal
   );
 }
@@ -330,20 +431,28 @@ export function getPermalink(
  */
 const ephemeralPayloadSchema = z.object({ message_ts: z.string() });
 
-export function postEphemeral(
+export async function postEphemeral(
   token: string,
   channel: string,
   user: string,
   text: string,
-  options?: { thread_ts?: string; blocks?: unknown[] }
+  options: { thread_ts: string; blocks?: unknown[] }
 ): Promise<SlackEnvelope<{ message_ts: string }>> {
-  return slackPost(token, "chat.postEphemeral", ephemeralPayloadSchema, {
-    channel,
-    user,
-    text,
-    thread_ts: options?.thread_ts,
-    blocks: options?.blocks,
-  });
+  const send = (threadTs: string | undefined) =>
+    slackPost(token, "chat.postEphemeral", ephemeralPayloadSchema, {
+      channel,
+      user,
+      text,
+      thread_ts: threadTs,
+      blocks: options?.blocks,
+    });
+  if (hasThread(options?.thread_ts)) {
+    let result = await send(options.thread_ts);
+    if (result.ok || isNotThreadProblem(result.error)) return result;
+    result = await send(options.thread_ts);
+    if (result.ok || isNotThreadProblem(result.error)) return result;
+  }
+  return send(undefined);
 }
 
 export function updateMessage(

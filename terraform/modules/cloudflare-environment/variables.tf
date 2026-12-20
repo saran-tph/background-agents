@@ -403,6 +403,12 @@ variable "project_root" {
 # R2 Storage
 # =============================================================================
 
+variable "enable_media_bucket" {
+  description = "Create the R2 media bucket. Set false to run without R2; media and attachment uploads then answer 501. Must match ENABLE_MEDIA_BUCKET for the Cloudflare deploy."
+  type        = bool
+  default     = true
+}
+
 variable "r2_media_location" {
   description = "Cloudflare R2 location hint for the media bucket (e.g. ENAM, WNAM, APAC, WEUR, EEUR)"
   type        = string

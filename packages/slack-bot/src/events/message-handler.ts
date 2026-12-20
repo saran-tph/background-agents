@@ -14,6 +14,7 @@ import {
   toImageAttachments,
   type SlackImageAttachment,
 } from "../attachments";
+import { claimMessage } from "../pit-mention-dedupe";
 import { createClassifier } from "../classifier";
 import {
   CHANNEL_BINDING_UNAVAILABLE_MESSAGE,
@@ -664,6 +665,14 @@ export async function handleAppMention(
   traceId: string | undefined,
   scheduleBackground: BackgroundTaskScheduler
 ): Promise<void> {
+  if (!(await claimMessage(env, event.channel, event.ts))) {
+    log.debug("slack.message.duplicate", {
+      trace_id: traceId,
+      channel: event.channel,
+      message_ts: event.ts,
+    });
+    return;
+  }
   const admission = await resolveThreadSessionAdmission(
     env,
     event.channel,
@@ -672,7 +681,7 @@ export async function handleAppMention(
   );
   if (admission.kind === "stop") {
     await postMessage(env.SLACK_BOT_TOKEN, event.channel, admission.notice, {
-      thread_ts: event.thread_ts,
+      thread_ts: event.thread_ts ?? event.ts,
     });
     return;
   }
@@ -782,6 +791,14 @@ export async function handleDirectMessage(
   scheduleBackground: BackgroundTaskScheduler
 ): Promise<void> {
   log.info("slack.dm.received", { trace_id: traceId, user: event.user, channel: event.channel });
+  if (!(await claimMessage(env, event.channel, event.ts))) {
+    log.debug("slack.message.duplicate", {
+      trace_id: traceId,
+      channel: event.channel,
+      message_ts: event.ts,
+    });
+    return;
+  }
   const admission = await resolveThreadSessionAdmission(
     env,
     event.channel,
@@ -790,7 +807,7 @@ export async function handleDirectMessage(
   );
   if (admission.kind === "stop") {
     await postMessage(env.SLACK_BOT_TOKEN, event.channel, admission.notice, {
-      thread_ts: event.thread_ts,
+      thread_ts: event.thread_ts ?? event.ts,
     });
     return;
   }

@@ -23,6 +23,9 @@ import { SessionIndexStore } from "../db/session-index";
 import { TeamChannelBindingStore } from "../db/team-channel-bindings";
 import { slackPostGate } from "../authorization/slack-post-gate";
 import { createLogger } from "../logger";
+import { SessionInternalPaths } from "../session/contracts";
+import { parseSlackOrigin, resolveNotifyThread, type SlackOrigin } from "./pit-slack-thread";
+import { withSessionRuntime } from "./session-route";
 import type { Env } from "../types";
 import { GITHUB_SANDBOX_FALLBACK_ROUTE, json, requireSession, type RequestContext } from "./shared";
 
@@ -104,6 +107,26 @@ interface AuditFields {
   trigger_source: string | null;
   parent_session_id: string | null;
   repo: string | null;
+}
+
+async function readSlackOrigin(
+  env: Env,
+  ctx: RequestContext,
+  sessionId: string,
+  signal: AbortSignal
+): Promise<SlackOrigin | null> {
+  try {
+    const response = await withSessionRuntime(env, ctx).sessionRuntime.fetch(
+      sessionId,
+      SessionInternalPaths.slackOrigin,
+      { signal }
+    );
+    if (!response.ok) return null;
+    const body = (await response.json()) as { callbackContext?: unknown };
+    return parseSlackOrigin(body.callbackContext);
+  } catch {
+    return null;
+  }
 }
 
 export async function handleSlackNotify(
@@ -232,8 +255,25 @@ export async function handleSlackNotify(
     webAppUrl: env.WEB_APP_URL,
   });
   // Without top-level text, Slack derives screen-reader text from the blocks.
+  const origin = await readSlackOrigin(env, ctx, sessionId, request.signal);
+  const thread = resolveNotifyThread({
+    targetChannelId,
+    requestThreadTs: parsed.threadTs,
+    origin,
+  });
+  if (thread.source === "none") {
+    logger.warn("Slack notify: no thread for session, posting permalink fallback", {
+      event: "slack_notify.thread_missing",
+      session_id: sessionId,
+      channel_id: targetChannelId,
+      request_id: ctx.request_id,
+      trace_id: ctx.trace_id,
+    });
+  }
   const post = await postBlocks(token, targetChannelId, blocks, {
-    thread_ts: parsed.threadTs,
+    thread_ts: thread.threadTs,
+    context: `Posted by the agent of session ${sessionId}`,
+    fallbackText: sanitized.text,
     signal: request.signal,
   });
 
