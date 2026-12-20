@@ -18,6 +18,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { EnvConfig } from "../types";
 import { parseTeamsEnforcementMode } from "../authorization/teams-enforcement";
+import { classifierAnthropicBaseUrl } from "../classification/clients";
 
 /** A source of configuration values, `process.env` in production. */
 export type ConfigSource = Record<string, string | undefined>;
@@ -54,6 +55,7 @@ const ENV_CONFIG_KEYS = {
   DEPLOYMENT_NAME: true,
   APP_NAME: true,
   PIT_POLICY: true,
+  PIT_CLASSIFIER_ANTHROPIC_BASE_URL: true,
   GITHUB_BOT_USERNAME: true,
   ENABLE_NOOP_PROVIDER: true,
   SCM_PROVIDER: true,
@@ -175,6 +177,7 @@ export function readEnvConfig(source: ConfigSource): EnvConfig {
     throw new Error(`Missing required configuration: ${missing.join(", ")}`);
   }
   parseTeamsEnforcementMode(config.TEAMS_ENFORCEMENT);
+  classifierAnthropicBaseUrl(config.PIT_CLASSIFIER_ANTHROPIC_BASE_URL);
   return config as EnvConfig;
 }
 

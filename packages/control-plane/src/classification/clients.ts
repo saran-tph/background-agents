@@ -55,6 +55,22 @@ export const GEMINI_CLASSIFICATION_MAX_OUTPUT_TOKENS = 8_000;
 export const BEDROCK_CLASSIFICATION_MAX_TOKENS = 8_192;
 
 export const ANTHROPIC_API_BASE_URL = "https://api.anthropic.com";
+
+const classifierAnthropicBaseUrlSchema = z
+  .url({ protocol: /^https$/ })
+  .refine((url) => {
+    const parsed = new URL(url);
+    return parsed.username === "" && parsed.password === "" && !/[?#]/.test(url);
+  }, "must have no credentials, query or fragment")
+  .refine((url) => !/\/v1\/*$/.test(url), "must not end in /v1; the client adds /v1/messages")
+  .transform((url) => url.replace(/\/+$/, ""));
+
+export function classifierAnthropicBaseUrl(raw: string | undefined): string {
+  const value = raw?.trim();
+  if (!value) return ANTHROPIC_API_BASE_URL;
+  return classifierAnthropicBaseUrlSchema.parse(value);
+}
+
 export const OPENAI_API_BASE_URL = "https://api.openai.com";
 export const ANTHROPIC_API_VERSION = "2023-06-01";
 

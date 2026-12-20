@@ -7,6 +7,7 @@ import {
   ANTHROPIC_CLASSIFICATION_MAX_TOKENS,
   ClassificationUpstreamError,
   OPENAI_CLASSIFICATION_MAX_COMPLETION_TOKENS,
+  classifierAnthropicBaseUrl,
   createClassificationClients,
   type ClassifierRequest,
 } from "./clients";
@@ -99,6 +100,46 @@ describe("anthropic classification client", () => {
     });
     await anthropic(request());
     expect(fetchImpl.mock.calls[0][0]).toBe("https://proxy.test/v1/messages");
+  });
+
+  it("posts through the base URL the classifier env var names", async () => {
+    const fetchImpl = fetchReturning({
+      content: [{ type: "tool_use", name: "classify_target", input: OUTPUT }],
+    });
+    const { anthropic } = createClassificationClients({
+      fetchImpl,
+      anthropicBaseUrl: classifierAnthropicBaseUrl("https://openrouter.ai/api"),
+    });
+    await anthropic(request());
+    expect(fetchImpl.mock.calls[0][0]).toBe("https://openrouter.ai/api/v1/messages");
+  });
+
+  it("keeps the Anthropic API when the env var is unset or empty", async () => {
+    expect(classifierAnthropicBaseUrl(undefined)).toBe("https://api.anthropic.com");
+    expect(classifierAnthropicBaseUrl("  ")).toBe("https://api.anthropic.com");
+    const fetchImpl = fetchReturning({
+      content: [{ type: "tool_use", name: "classify_target", input: OUTPUT }],
+    });
+    const { anthropic } = createClassificationClients({
+      fetchImpl,
+      anthropicBaseUrl: classifierAnthropicBaseUrl(undefined),
+    });
+    await anthropic(request());
+    expect(fetchImpl.mock.calls[0][0]).toBe("https://api.anthropic.com/v1/messages");
+  });
+
+  it.each([
+    "http://openrouter.ai/api",
+    "https://openrouter.ai/api/v1",
+    "https://openrouter.ai/api/v1/",
+    "https://openrouter.ai/api/v1//",
+    "https://user:secret@openrouter.ai/api",
+    "https://user@openrouter.ai/api",
+    "https://openrouter.ai/api?key=1",
+    "https://openrouter.ai/api#fragment",
+    "not a url",
+  ])("rejects the classifier base URL %s", (value) => {
+    expect(() => classifierAnthropicBaseUrl(value)).toThrow();
   });
 });
 

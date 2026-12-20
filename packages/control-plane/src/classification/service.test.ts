@@ -239,6 +239,18 @@ describe("classifyForIntegration", () => {
     expect(JSON.stringify(result)).not.toContain("secret detail");
   });
 
+  it("returns classification_unavailable, not a throw, for an invalid classifier base URL", async () => {
+    settings({ classificationModel: "anthropic/claude-haiku-5-5" });
+    const { clients: _clients, ...rest } = deps();
+    const result = await classifyForIntegration(
+      { ...rest, env: { ...rest.env, PIT_CLASSIFIER_ANTHROPIC_BASE_URL: "http://proxy.test/v1" } },
+      "slack",
+      "p"
+    );
+    expect(result).toMatchObject({ ok: false, code: "classification_unavailable" });
+    expect(JSON.stringify(result)).not.toContain("proxy.test");
+  });
+
   it("keeps the provider's 401 body out of the auth failure", async () => {
     settings({ classificationModel: "openai/gpt-6-sol" });
     mocks.getProviderConnections.mockResolvedValue([

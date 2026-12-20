@@ -35,6 +35,7 @@ import { getProviderConnections } from "../model-providers/connection-status";
 import type { Env } from "../types";
 import {
   ClassificationUpstreamError,
+  classifierAnthropicBaseUrl,
   createClassificationClients,
   type ClassifierClient,
 } from "./clients";
@@ -58,12 +59,15 @@ export type ClassifyResult =
 
 export interface ClassifyDeps {
   db: SqlDatabase;
-  env: Pick<Env, "PROVIDER_ACCOUNTS_ENCRYPTION_KEY" | "ENABLE_NOOP_PROVIDER">;
+  env: Pick<
+    Env,
+    | "PROVIDER_ACCOUNTS_ENCRYPTION_KEY"
+    | "ENABLE_NOOP_PROVIDER"
+    | "PIT_CLASSIFIER_ANTHROPIC_BASE_URL"
+  >;
   clients?: Record<ClassificationProviderId, ClassifierClient>;
   traceId?: string;
 }
-
-const defaultClients = createClassificationClients();
 
 function failure(
   code: ClassifyErrorCode,
@@ -163,10 +167,24 @@ async function classifyUnlogged(
   }
   if ("ok" in key) return key;
 
+  let clients: Record<ClassificationProviderId, ClassifierClient>;
+  try {
+    clients =
+      deps.clients ??
+      createClassificationClients({
+        anthropicBaseUrl: classifierAnthropicBaseUrl(deps.env.PIT_CLASSIFIER_ANTHROPIC_BASE_URL),
+      });
+  } catch {
+    log.error_type = "invalid_classifier_base_url";
+    return failure(
+      "classification_unavailable",
+      "PIT_CLASSIFIER_ANTHROPIC_BASE_URL is not a valid https base URL without /v1. Fix it on the control plane and redeploy."
+    );
+  }
   const tool = CLASSIFICATION_TOOLS[integration];
   let raw: unknown;
   try {
-    raw = await (deps.clients ?? defaultClients)[provider]({
+    raw = await clients[provider]({
       integration,
       model: extractProviderAndModel(model).model,
       credential: { fields: key.fields },
