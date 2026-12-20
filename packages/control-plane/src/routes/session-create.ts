@@ -49,7 +49,7 @@ import {
 } from "../model-provider-accounts/provider-selections";
 import { getModelProviderId } from "@open-inspect/shared/models";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
-import { resolvePitSessionBase } from "../pit/base-policy";
+import { isPitJanitor, resolvePitSessionBase } from "../pit/base-policy";
 import { parsePitPolicy } from "../pit/policy";
 import { authorizeEnvironmentTarget, authorizeSessionTarget } from "./session-target-authorization";
 import { resolveCreationOwnerTeam, teamRequiredResponse } from "./team-ownership";
@@ -457,11 +457,8 @@ export async function handleCreateSession(
     vncEnabled,
     sandboxSettings,
     spawnSource,
-    // Only the GitHub bot's own service principal can mark a review session.
-    pitPart:
-      ctx.principal?.kind === "personal-access-token" && (env.PIT_POLICY ?? "").trim() !== ""
-        ? (body.pitPart ?? null)
-        : null,
+    // Only the configured janitor token can mark a part session.
+    pitPart: isPitJanitor(ctx.principal, env.PIT_JANITOR_TOKEN_ID) ? (body.pitPart ?? null) : null,
     githubReview:
       (spawnSource === "github-bot" && body.githubReview === true) ||
       (ctx.principal?.kind === "personal-access-token" &&

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { checkPitAgentBase, isPitPartPr, pitIntegrationOf, pitLabel, resolvePitSessionBase } from "./base-policy";
+import {
+  checkPitAgentBase,
+  isPitJanitor,
+  isPitPartPr,
+  pitIntegrationOf,
+  pitLabel,
+  resolvePitSessionBase,
+} from "./base-policy";
 import { parsePitPolicy } from "./policy";
 
 const policy = parsePitPolicy(
@@ -73,13 +80,29 @@ describe("pitIntegrationOf", () => {
   });
 });
 
+describe("isPitJanitor", () => {
+  const pat = { kind: "personal-access-token", userId: "u", tokenId: "tok-janitor", grant: [] } as const;
+  it("admits only the janitor's own token", () => {
+    expect(isPitJanitor(pat as never, "tok-janitor")).toBe(true);
+    expect(isPitJanitor({ ...pat, tokenId: "tok-other" } as never, "tok-janitor")).toBe(false);
+  });
+  it("admits nobody when the janitor token is not configured or the principal is not a token", () => {
+    expect(isPitJanitor(pat as never, undefined)).toBe(false);
+    expect(isPitJanitor(pat as never, "")).toBe(false);
+    expect(isPitJanitor({ kind: "service", service: "github-bot", actor: null } as never, "tok-janitor")).toBe(false);
+    expect(isPitJanitor(undefined, "tok-janitor")).toBe(false);
+  });
+});
+
 describe("isPitPartPr", () => {
-  it("accepts part 1 from a session on the allowed base and part 2 from a session on the integration branch", () => {
-    expect(isPitPartPr(policy, "acme/web", P1, INT, "feature/base")).toBe(true);
+  it("accepts a part only from a session whose base is its own integration branch", () => {
+    expect(isPitPartPr(policy, "acme/web", P1, INT, INT)).toBe(true);
     expect(isPitPartPr(policy, "acme/web", P2, INT, INT)).toBe(true);
   });
   it.each([
     ["no policy", null, P1, INT, "feature/base"],
+    ["a session on the allowed base, not the integration branch", policy, P1, INT, "feature/base"],
+    ["part 2 from a session on the allowed base", policy, P2, INT, "feature/base"],
     ["no requested head", policy, undefined, INT, "feature/base"],
     ["head is not a part of the base", policy, "pit/other-p1-ab12cd", INT, "feature/base"],
     ["base is the allowed base", policy, P1, "feature/base", "feature/base"],

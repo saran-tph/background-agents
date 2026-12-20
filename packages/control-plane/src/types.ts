@@ -64,6 +64,7 @@ export interface EnvConfig {
   SCM_PROVIDER?: string; // Source control provider for this deployment (default: github)
   PIT_REQUIRED_SKILLS?: string;
   PIT_ALLOW_NO_POLICY?: string;
+  PIT_JANITOR_TOKEN_ID?: string;
   WORKER_URL?: string; // Base URL for the worker (for callbacks)
   WEB_APP_URL?: string; // Base URL for the web app (for PR links)
   ALLOWED_USERS?: string;

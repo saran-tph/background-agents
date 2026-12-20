@@ -59,6 +59,7 @@ const ENV_CONFIG_KEYS = {
   SCM_PROVIDER: true,
   PIT_REQUIRED_SKILLS: true,
   PIT_ALLOW_NO_POLICY: true,
+  PIT_JANITOR_TOKEN_ID: true,
   WORKER_URL: true,
   WEB_APP_URL: true,
   ALLOWED_USERS: true,

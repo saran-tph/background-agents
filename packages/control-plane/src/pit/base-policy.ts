@@ -1,3 +1,4 @@
+import type { Principal } from "../auth/principal.js";
 import type { PitPolicy } from "./policy.js";
 
 export const PIT_DEFAULT_NEVER_TARGET: readonly string[] = ["master", "main", "production"];
@@ -65,7 +66,14 @@ export function pitIntegrationOf(head: string): string | null {
   return PIT_BRANCH_RE.test(integration) ? integration : null;
 }
 
-const reservedOf = (repo: PitPolicy["repos"][string]): string[] =>
+/** Only the janitor's own personal access token (configured by id) may mark a part session. */
+export function isPitJanitor(principal: Principal | undefined, janitorTokenId: string | undefined): boolean {
+  return (
+    principal?.kind === "personal-access-token" && !!janitorTokenId && principal.tokenId === janitorTokenId
+  );
+}
+
+const reservedOf =(repo: PitPolicy["repos"][string]): string[] =>
   [...repo.protectedBranches, ...repo.neverTargetBranches, repo.baseBranch, ...repo.allowedBaseBranches].map((b) => b.toLowerCase());
 
 export function isPitPartPr(
@@ -79,5 +87,5 @@ export function isPitPartPr(
   const repo = policy.repos[repoSlug.toLowerCase()];
   if (!repo || pitIntegrationOf(head) !== base) return false;
   if (reservedOf(repo).includes(base.toLowerCase()) || pitIntegrationOf(base) !== null) return false;
-  return sessionBase === base || repo.allowedBaseBranches.includes(sessionBase);
+  return sessionBase === base;
 }
