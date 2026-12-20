@@ -1,5 +1,10 @@
 import { redactOutbound } from "../pit/outbound-redaction";
-import { branchMatchesPatterns, namesBranch, targetNamedAfter } from "../pit/branch-match";
+import {
+  branchMatchesPatterns,
+  branchTargetsAfter,
+  namesBranch,
+  onlyFillerAfterBase,
+} from "../pit/branch-match";
 import type { PitPolicy } from "../pit/policy";
 import {
   CLOSE_VERBS,
@@ -59,6 +64,7 @@ export interface PullRequestActionDeps {
   pitPolicy: PitPolicy | null;
   outboundSecrets: readonly string[];
   owners: readonly string[];
+  webOwners?: readonly string[];
   mergeEnabled: boolean;
   log: Logger;
   recordEvent: (type: string, data: Record<string, unknown>) => void;
@@ -138,7 +144,7 @@ export class PullRequestActionService {
         audit
       );
     }
-    const named = prNumbersNamed(intent, CLOSE_VERBS);
+    const named = prNumbersNamed(intent);
     if (
       named.length !== 1 ||
       named[0] !== ref.number ||
@@ -293,7 +299,7 @@ export class PullRequestActionService {
         audit
       );
     }
-    const named = prNumbersNamed(intent, MERGE_VERBS);
+    const named = prNumbersNamed(intent);
     const opened = this.deps
       .openedByThisSession()
       .some(
@@ -346,10 +352,17 @@ export class PullRequestActionService {
     const flagged = branchMatchesPatterns(pre.baseBranch, repoPolicy.noMergeBranches);
     const { role } = resolvePitRole({
       authorId: turn.authorId,
+      source: turn.source,
       owners: this.deps.owners,
+      webOwners: this.deps.webOwners ?? [],
       admins: repoPolicy.admins,
     });
-    audit = { ...audit, role, flagged };
+    audit = {
+      ...audit,
+      role,
+      flagged,
+      merge_role_source: turn.source === "web" ? "web" : "slack",
+    };
     if (flagged && role === "member") {
       return this.refuse(
         "pit.pr_merge_refused",
@@ -359,12 +372,29 @@ export class PullRequestActionService {
       );
     }
     if (flagged) {
-      const named = targetNamedAfter(intent);
-      if (named !== null && !sameText(named, pre.baseBranch)) {
+      const targets = branchTargetsAfter(intent);
+      if (targets.length > 1) {
+        return this.refuse(
+          "pit.pr_merge_refused",
+          403,
+          `Your message names more than one base (${targets.join(", ")}); name one base to merge into`,
+          audit
+        );
+      }
+      const named = targets[0];
+      if (named !== undefined && !sameText(named, pre.baseBranch)) {
         return this.refuse(
           "pit.pr_merge_refused",
           403,
           `Your message names ${named} but the PR targets ${pre.baseBranch}`,
+          audit
+        );
+      }
+      if (!onlyFillerAfterBase(intent, pre.baseBranch)) {
+        return this.refuse(
+          "pit.pr_merge_refused",
+          403,
+          `Your message must name ${pre.baseBranch} and then nothing but a closing word such as please; move other text to another message`,
           audit
         );
       }

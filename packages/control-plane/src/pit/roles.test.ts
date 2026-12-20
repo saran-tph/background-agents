@@ -53,3 +53,37 @@ describe("admins policy field", () => {
     expect(() => parsePitPolicy(raw({ admins: "UADMIN" }))).toThrow("a/b");
   });
 });
+
+describe("resolvePitRole web owners", () => {
+  const owners = ["UOWNER"];
+  const webOwners = ["user_abc"];
+  it.each([
+    ["web turn, listed web owner", "user_abc", "web", "owner"],
+    ["web turn, unlisted user", "user_xyz", "web", "member"],
+    ["web turn, Slack owner id is not a web owner", "UOWNER", "web", "member"],
+    ["slack turn, web owner id is ignored", "slack:user_abc", "slack", "member"],
+    ["slack turn, Slack owner", "slack:UOWNER", "slack", "owner"],
+    ["web turn, Slack-shaped id in the web list", "slack:UWEB", "web", "member"],
+  ])("%s -> %s", (_label, authorId, source, role) => {
+    const listed = authorId === "slack:UWEB" ? ["slack:UWEB"] : webOwners;
+    expect(resolvePitRole({ authorId, source, owners, webOwners: listed, admins: [] }).role).toBe(
+      role
+    );
+  });
+  it("gives a web owner no Slack id", () => {
+    expect(
+      resolvePitRole({ authorId: "user_abc", source: "web", owners, webOwners, admins: [] })
+    ).toEqual({ role: "owner", slackId: null });
+  });
+  it("never makes an admin from a web id", () => {
+    expect(
+      resolvePitRole({
+        authorId: "user_abc",
+        source: "web",
+        owners: [],
+        webOwners: [],
+        admins: ["user_abc"],
+      }).role
+    ).toBe("member");
+  });
+});

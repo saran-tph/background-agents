@@ -51,13 +51,78 @@ export function namesBranch(text: string, base: string): boolean {
   return false;
 }
 
-export function targetNamedAfter(text: string): string | null {
-  const words = text.split(/\s+/).map(cleanWord);
+const TARGET_CHAIN_WORDS = new Set(["and", "&", "or", "then", "also"]);
+
+export function branchTargetsAfter(text: string): string[] {
+  const raw = text.split(/\s+/);
+  const words = raw.map(cleanWord);
+  const targets: string[] = [];
+  const isTarget = (word: string): boolean =>
+    word !== "" &&
+    !NOT_A_BRANCH.has(word) &&
+    !TARGET_PREPOSITIONS.has(word) &&
+    !TARGET_CHAIN_WORDS.has(word) &&
+    !TAIL_FILLER.has(word);
   for (let i = 0; i + 1 < words.length; i++) {
     if (!TARGET_PREPOSITIONS.has(words[i] ?? "")) continue;
-    const candidate = words[i + 1] ?? "";
-    if (candidate === "" || NOT_A_BRANCH.has(candidate)) continue;
-    return candidate;
+    let j = i + 1;
+    if (!isTarget(words[j] ?? "")) continue;
+    targets.push(words[j] ?? "");
+    while (j + 1 < words.length) {
+      let next = j + 1;
+      const commaAfter = /,$/.test(raw[j] ?? "");
+      if (TARGET_CHAIN_WORDS.has(words[next] ?? "")) {
+        next++;
+        if (TARGET_CHAIN_WORDS.has(words[next] ?? "")) next++;
+      } else if (!commaAfter) {
+        break;
+      }
+      if (!isTarget(words[next] ?? "")) break;
+      targets.push(words[next] ?? "");
+      j = next;
+    }
   }
-  return null;
+  return targets;
+}
+
+export function targetNamedAfter(text: string): string | null {
+  return branchTargetsAfter(text)[0] ?? null;
+}
+
+const TAIL_FILLER = new Set([
+  "please",
+  "pls",
+  "plz",
+  "now",
+  "thanks",
+  "thank",
+  "thx",
+  "ty",
+  "you",
+  "asap",
+  "today",
+  "kindly",
+  "branch",
+]);
+const PUNCTUATION_ONLY = /^[.,!?;:]+$/;
+const TAIL_WORD = /^([a-z]+)[.,!?;:]*$/;
+
+export function onlyFillerAfterBase(text: string, base: string): boolean {
+  const wanted = base.toLowerCase();
+  if (wanted === "") return false;
+  const raw = text
+    .split(/\s+/)
+    .filter((word) => word !== "")
+    .map((word) => word.toLowerCase());
+  for (let i = 0; i + 1 < raw.length; i++) {
+    if (!TARGET_PREPOSITIONS.has(cleanWord(raw[i] ?? ""))) continue;
+    if (cleanWord(raw[i + 1] ?? "") !== wanted) continue;
+    for (let j = i + 2; j < raw.length; j++) {
+      const token = raw[j] ?? "";
+      if (PUNCTUATION_ONLY.test(token)) continue;
+      const word = TAIL_WORD.exec(token);
+      if (word === null || !TAIL_FILLER.has(word[1] ?? "")) return false;
+    }
+  }
+  return true;
 }

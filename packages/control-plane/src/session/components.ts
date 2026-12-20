@@ -965,6 +965,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
       pitPolicy: parsePitPolicy(env.PIT_POLICY),
       outboundSecrets: await sessionOutboundSecrets(),
       owners: parsePitOwners(env.PIT_OWNER_SLACK_IDS),
+      webOwners: parsePitOwners(env.PIT_OWNER_WEB_USER_IDS),
       mergeEnabled: env.PIT_MERGE_ENABLED === "true",
       log: requestLog,
       recordEvent: (type, data) =>

@@ -22,12 +22,12 @@ export const PIT_INTENT_MAX_CHARS = 4000;
 
 const URL_RE =
   /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/pull\/([1-9]\d*)(?:[/?#].*)?$/i;
-const NUMBER_TOKEN = /^#?[1-9]\d*$/;
+const NUMBER_TOKEN = /^(?:(?:pr|pull|pulls)[-#/]?|#)?[1-9]\d*$/;
 const QUALIFIED_RE =
   /^(?:(?:https:\/\/)?github\.com\/)?([^/#\s]+)\/([^/#\s]+)(?:#|\/pull\/)([1-9]\d*)(?:[/?#].*)?$/;
 const REPO_SHAPE = /^([^/#\s]+)\/([^/#\s]+)$/;
 const ALLOWED_TEXT = /[^\t\n\r\x20-\x7e\u00a0\u2013\u2014]/;
-const COMMENT_MARKER = /\b(?:with (?:a )?comment|comment:|saying|because)\b/i;
+const COMMENT_MARKER = /\b(?:with (?:a )?comment\b|saying\b|because\b|comment:|reason:|note:)/i;
 
 const WHOLE_MESSAGE_REFUSALS = new Set([
   "not",
@@ -130,6 +130,33 @@ const LEAD_INS = new Set([
   "just",
   "yes",
   "go",
+  "hi",
+  "hello",
+  "thanks",
+  "thank",
+  "thx",
+  "ty",
+  "sure",
+  "cool",
+  "great",
+  "yep",
+]);
+const GREETING_CLAUSE_WORDS = new Set([
+  "hi",
+  "hello",
+  "hey",
+  "thanks",
+  "thank",
+  "you",
+  "thx",
+  "ty",
+  "ok",
+  "okay",
+  "sure",
+  "cool",
+  "great",
+  "yes",
+  "yep",
 ]);
 const LEAD_IN_PAIRS = new Set([
   "go ahead",
@@ -286,6 +313,10 @@ interface Mention {
   number: number;
 }
 
+function numberOfToken(token: string): number {
+  return Number(token.replace(/^\D+/, ""));
+}
+
 function mentionsIn(words: string[]): Mention[] {
   const mentions: Mention[] = [];
   words.forEach((word, index) => {
@@ -304,7 +335,7 @@ function mentionsIn(words: string[]): Mention[] {
       mentions.push({
         owner: repoShape[1] ?? "",
         repo: repoShape[2] ?? "",
-        number: Number(next.replace("#", "")),
+        number: numberOfToken(next),
       });
     }
     const inRepo = REPO_SHAPE.exec(words[index + 2] ?? "");
@@ -312,7 +343,7 @@ function mentionsIn(words: string[]): Mention[] {
       mentions.push({
         owner: inRepo[1] ?? "",
         repo: inRepo[2] ?? "",
-        number: Number(word.replace("#", "")),
+        number: numberOfToken(word),
       });
     }
   });
@@ -341,8 +372,7 @@ function imperativeAt(words: string[], index: number): boolean {
   return index >= 2 && LEAD_IN_PAIRS.has(`${words[index - 2] ?? ""} ${words[index - 1] ?? ""}`);
 }
 
-function intentHead(folded: string, verbs: readonly string[]): string {
-  if (verbs.includes("merge")) return folded;
+function intentHead(folded: string): string {
   const marker = COMMENT_MARKER.exec(folded);
   return marker === null ? folded : folded.slice(0, marker.index);
 }
@@ -350,15 +380,15 @@ function intentHead(folded: string, verbs: readonly string[]): string {
 function numbersIn(text: string): number[] {
   const numbers = new Set<number>();
   for (const word of text.split(/\s+/).map(normalize)) {
-    if (NUMBER_TOKEN.test(word)) numbers.add(Number(word.replace("#", "")));
+    if (NUMBER_TOKEN.test(word)) numbers.add(numberOfToken(word));
     const qualified = QUALIFIED_RE.exec(word);
     if (qualified) numbers.add(Number(qualified[3]));
   }
   return [...numbers];
 }
 
-export function prNumbersNamed(text: string, verbs: readonly string[]): number[] {
-  return numbersIn(intentHead(foldText(text), verbs));
+export function prNumbersNamed(text: string): number[] {
+  return numbersIn(intentHead(foldText(text)));
 }
 
 function authorisedBy(
@@ -369,8 +399,8 @@ function authorisedBy(
   if (text.length > PIT_INTENT_MAX_CHARS) return false;
   const folded = foldText(text);
   if (ALLOWED_TEXT.test(folded)) return false;
-  if (numbersIn(intentHead(folded, verbs)).length > 1) return false;
-  const head = intentHead(folded, verbs);
+  const head = intentHead(folded);
+  if (numbersIn(head).length > 1) return false;
   const clauses = clausesOf(stripCode(head));
   const flat = clauses.flatMap((clause) => clause.words);
   if (flat.some((word) => WHOLE_MESSAGE_REFUSALS.has(word))) return false;
@@ -395,7 +425,13 @@ function authorisedBy(
   const pronounsAllowed = refsIn(flat) <= 1;
   let occurrences = 0;
   let imperative = false;
-  for (const clause of clauses) {
+  let lead = 0;
+  while (
+    lead < clauses.length - 1 &&
+    (clauses[lead]?.words ?? []).every((word) => GREETING_CLAUSE_WORDS.has(word))
+  )
+    lead++;
+  for (const [clauseIndex, clause] of clauses.entries()) {
     const first = clause.words[0] ?? "";
     const questionStart =
       QUESTION_STARTS.has(first) && !LEAD_IN_PAIRS.has(`${first} ${clause.words[1] ?? ""}`);
@@ -404,7 +440,12 @@ function authorisedBy(
       if (!verbs.includes(clause.words[index] ?? "")) continue;
       occurrences++;
       if (question) return false;
-      if (imperativeAt(clause.words, index) && refAfter(clause.words, index, pronounsAllowed))
+      const inLead = clauseIndex === lead || !verbs.includes("merge");
+      if (
+        inLead &&
+        imperativeAt(clause.words, index) &&
+        refAfter(clause.words, index, pronounsAllowed)
+      )
         imperative = true;
     }
   }

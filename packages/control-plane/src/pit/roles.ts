@@ -18,9 +18,19 @@ export function slackMemberIdOf(authorId: string | null): string | null {
 
 export function resolvePitRole(input: {
   authorId: string | null;
+  source?: string | null;
   owners: readonly string[];
+  webOwners?: readonly string[];
   admins: readonly string[];
 }): { role: PitRole; slackId: string | null } {
+  if (
+    input.source === "web" &&
+    input.authorId !== null &&
+    !input.authorId.startsWith(SLACK_ACTOR_PREFIX) &&
+    (input.webOwners ?? []).includes(input.authorId)
+  ) {
+    return { role: "owner", slackId: null };
+  }
   const slackId = slackMemberIdOf(input.authorId);
   if (slackId === null) return { role: "member", slackId: null };
   if (input.owners.includes(slackId)) return { role: "owner", slackId };
