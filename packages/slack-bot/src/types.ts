@@ -34,6 +34,9 @@ export interface Env {
   APP_NAME?: string;
   PIT_TICKET_PATTERNS?: string;
   PIT_POLICY?: string;
+  ERROR_REPORTS_MODE?: string;
+  PIT_ERROR_INGEST_URL?: string;
+  PIT_PORTAL_URL?: string;
 
   // Secrets
   SLACK_BOT_TOKEN: string;
@@ -41,6 +44,7 @@ export interface Env {
   SLACK_APP_TOKEN?: string;
   CONTROL_PLANE_API_KEY?: string;
   SERVICE_AUTH_SECRET?: string; // Per-service sig1 signing secret; also verifies CP callbacks
+  PIT_ERROR_INGEST_SECRET?: string;
   LOG_LEVEL?: string;
 }
 

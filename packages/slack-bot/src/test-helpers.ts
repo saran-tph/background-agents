@@ -126,6 +126,7 @@ export function makeSessionEnv(
   order: string[] = [],
   responses: {
     session?: unknown;
+    sessionStatus?: number;
     prompt?: unknown | unknown[];
     promptStatus?: number | number[];
     publicationStatus?: number;
@@ -188,7 +189,7 @@ export function makeSessionEnv(
       return new Response(
         JSON.stringify(responses.session ?? { sessionId: "session-1", status: "created" }),
         {
-          status: 200,
+          status: responses.sessionStatus ?? 200,
           headers: { "Content-Type": "application/json" },
         }
       );

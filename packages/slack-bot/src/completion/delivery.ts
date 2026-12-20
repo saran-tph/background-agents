@@ -5,7 +5,7 @@ import type { Env } from "../types";
 import { createLogger } from "../logger";
 import { readSessionWork, requirePublicationAccess } from "../sessions/control-plane-client";
 import { isThreadSessionClosed } from "../sessions/thread-session-store";
-import { buildCompletionBlocks, truncateError } from "./blocks";
+import { buildCompletionBlocks } from "./blocks";
 import { isCompletionPosted, markCompletionPosted } from "./delivery-ledger";
 import { extractAgentResponse } from "./extractor";
 import type { SlackCompletionJob } from "./job";
@@ -14,6 +14,7 @@ import { redactTokenShapes } from "./pit-redact";
 import { setAgentSessionStatusBestEffort } from "../activity-status";
 import { settleTurnProgress } from "../progress/progress-message";
 import { setStatusReaction } from "../reactions";
+import { reportFailure } from "../error-messages";
 import type { TurnOutcome } from "../progress/plan";
 
 const log = createLogger("completion-delivery");
@@ -180,7 +181,6 @@ export async function processSlackCompletion(
       !job.success &&
       !agentResponse.mcpWarnings?.length
     ) {
-      const displayError = truncateError(agentResponse.error || "Unknown error", 2000);
       log.error("callback.complete", {
         ...base,
         outcome: "error",
@@ -193,25 +193,18 @@ export async function processSlackCompletion(
       await requirePublicationAccess(env, job.sessionId, job.channel, job.traceId);
       if (await ackPostedDuplicate()) return { kind: "ack" };
       await markPublication();
-      await postMessage(env.SLACK_BOT_TOKEN, job.channel, `The agent failed: ${displayError}`, {
-        thread_ts: job.threadTs,
-        blocks: [
-          {
-            type: "section",
-            text: { type: "mrkdwn", text: `:x: *Agent failed:* ${displayError}` },
-          },
-          {
-            type: "actions",
-            elements: [
-              {
-                type: "button",
-                text: { type: "plain_text", text: "View Session" },
-                url: `${env.WEB_APP_URL}/session/${job.sessionId}`,
-                action_id: "view_session",
-              },
-            ],
-          },
-        ],
+      await reportFailure(env, {
+        channel: job.channel,
+        threadTs: job.threadTs,
+        error: {
+          source: "harness",
+          code: "agent_failed",
+          message: agentResponse.error || undefined,
+          traceId: job.traceId,
+        },
+        component: "sandbox",
+        context: { sessionId: job.sessionId },
+        footer: `<${env.WEB_APP_URL}/session/${job.sessionId}|View session>`,
       });
       return { kind: "ack" };
     }

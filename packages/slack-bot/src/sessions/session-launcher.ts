@@ -1,4 +1,11 @@
-import { escapeMrkdwnText, postMessage } from "@open-inspect/shared/slack";
+import {
+  escapeMrkdwnText,
+  postMessage,
+  sanitiseFailureReason,
+  secretValuesFromEnv,
+} from "@open-inspect/shared/slack";
+import { reportFailure } from "../error-messages";
+import { controlPlaneText, envSecretValues } from "../control-plane-text";
 import type { CallbackContext } from "@open-inspect/shared/types/session-api";
 import type { ValidModel } from "@open-inspect/shared/models";
 import type { ProviderConnection } from "@open-inspect/shared/model-providers";
@@ -30,7 +37,7 @@ import {
   type StartingStatus,
 } from "../messages/blocks";
 import { formatChannelContext, formatThreadContext } from "../messages/context";
-import { targetLabel, type SlackSessionTarget } from "../targets";
+import { targetId, targetLabel, type SlackSessionTarget } from "../targets";
 import { createLogger } from "../logger";
 import {
   abandonLaunchPlan,
@@ -261,7 +268,8 @@ export async function startSessionAndSendPrompt(
         channel,
         formatUnconnectedModelLaunchRefusal(
           notConnected.message,
-          modelRequested ? "request" : "app-home"
+          modelRequested ? "request" : "app-home",
+          envSecretValues(env)
         ),
         { thread_ts: threadTs }
       );
@@ -326,7 +334,19 @@ export async function startSessionAndSendPrompt(
   });
   if (!session || "error" in session) {
     const failure = session?.error;
-    let message = "Sorry, I couldn't create a session. Please try again.";
+    const statusTarget = {
+      messageTs: reactionMessageTs ?? messageTs ?? threadTs,
+      threadParentTs: threadTs,
+    };
+    const reportContext = {
+      repo: targetId(target),
+      baseBranch: requestedBase,
+      harness,
+      model,
+      requesterId: actor.userId,
+      requestText: messageText,
+    };
+    let message: string | undefined;
     if (
       failure?.status === 403 &&
       (failure.code === "not_member" ||
@@ -349,11 +369,40 @@ export async function startSessionAndSendPrompt(
       failure.message
     ) {
       // The control plane names the provider or connection and where to fix it.
-      message = escapeMrkdwnText(failure.message);
+      message = sanitiseFailureReason(
+        failure.message,
+        secretValuesFromEnv(env as unknown as Record<string, unknown>),
+        1000
+      );
     } else if (failure?.code === "pit_base_not_allowed" && failure.message) {
-      message = escapeMrkdwnText(failure.message);
+      message = sanitiseFailureReason(
+        failure.message,
+        secretValuesFromEnv(env as unknown as Record<string, unknown>),
+        1000
+      );
     }
-    await postMessage(env.SLACK_BOT_TOKEN, channel, message, { thread_ts: threadTs });
+    if (message) {
+      const traceLine = traceId ? `\ntrace id \`${escapeMrkdwnText(traceId)}\`` : "";
+      await postMessage(env.SLACK_BOT_TOKEN, channel, `${message}${traceLine}`, {
+        thread_ts: threadTs,
+      });
+      await setStatusReaction(env, { channel, ...statusTarget, traceId }, "blocked");
+      return null;
+    }
+    await reportFailure(env, {
+      channel,
+      threadTs,
+      error: {
+        source: "control-plane",
+        httpStatus: failure?.status,
+        code: failure?.code,
+        message: failure?.message,
+        traceId,
+      },
+      component: "control-plane",
+      statusTarget,
+      context: reportContext,
+    });
     return null;
   }
 
@@ -431,9 +480,14 @@ export async function startSessionAndSendPrompt(
     // failures deserve an explicit retry hint against the created session.
     if (delivery.reason === "provider_not_connected") {
       // The control plane names the provider and where to connect it.
-      await postMessage(env.SLACK_BOT_TOKEN, channel, escapeMrkdwnText(delivery.message), {
-        thread_ts: threadTs,
-      });
+      await postMessage(
+        env.SLACK_BOT_TOKEN,
+        channel,
+        controlPlaneText(delivery.message, envSecretValues(env)),
+        {
+          thread_ts: threadTs,
+        }
+      );
     } else if (delivery.reason !== "no_images_delivered") {
       await postMessage(
         env.SLACK_BOT_TOKEN,

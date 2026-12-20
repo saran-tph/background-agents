@@ -1,6 +1,7 @@
 import { getHarnessLabel, type HarnessId } from "@open-inspect/shared/harnesses";
 import { getModelDisplayName } from "@open-inspect/shared/models";
 import { escapeMrkdwnText } from "@open-inspect/shared/slack";
+import { controlPlaneText } from "../control-plane-text";
 import { setAgentSessionStatusBestEffort } from "../activity-status";
 import type { ModelSelection } from "../inline-flags";
 import type { SessionCard } from "../progress/plan";
@@ -112,9 +113,10 @@ export function formatDisabledModelLaunchRefusal(model: string, source: LaunchMo
  */
 export function formatUnconnectedModelLaunchRefusal(
   connectionMessage: string,
-  source: "app-home" | "request"
+  source: "app-home" | "request",
+  secretValues: readonly string[] = []
 ): string {
-  const message = escapeMrkdwnText(connectionMessage);
+  const message = controlPlaneText(connectionMessage, secretValues);
   if (source === "app-home") {
     return `${message} Choose another model in the Slack app's Home tab, or start your request with \`!model\` and a model from a connected provider.`;
   }
@@ -131,8 +133,11 @@ export function formatHarnessLaunchRefusal(
 }
 
 /** Reply to a follow-up whose `!model` the thread's harness cannot run. */
-export function formatHarnessModelRefusal(controlPlaneMessage: string): string {
-  return `${escapeMrkdwnText(controlPlaneMessage)} A thread keeps the harness its session started on. Reply without \`!model\`, or start a new thread to use that model.`;
+export function formatHarnessModelRefusal(
+  controlPlaneMessage: string,
+  secretValues: readonly string[] = []
+): string {
+  return `${controlPlaneText(controlPlaneMessage, secretValues)} A thread keeps the harness its session started on. Reply without \`!model\`, or start a new thread to use that model.`;
 }
 
 /** Tell a solo thread that it has more people now, so instructions need a mention again. */

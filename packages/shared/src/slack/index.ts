@@ -88,3 +88,20 @@ export {
 export type { RequestStatus, StatusReactionOverrides } from "./status-reactions";
 export { clearRequestStatus, createStatusState, setRequestStatus } from "./request-status";
 export type { StatusDeps, StatusState, StatusTarget } from "./request-status";
+export { describeFailure, createFailureThrottle, formatFailureMessage } from "./failure-messages";
+export type {
+  FailureDescription,
+  FailureInput,
+  FailureSource,
+  FailureStatus,
+  FailureThrottle,
+} from "./failure-messages";
+export { redactFailureText, sanitiseFailureReason, secretValuesFromEnv } from "./failure-redaction";
+export { buildDebugReport, buildFixPrompt, sanitiseStack } from "./error-report";
+export {
+  ERROR_INGEST_HEADERS,
+  ERROR_INGEST_WINDOW_MS,
+  signErrorIngest,
+  verifyErrorIngest,
+} from "./error-ingest";
+export type { DebugReportContext, DebugReportInput } from "./error-report";

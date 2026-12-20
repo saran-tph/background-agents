@@ -37,6 +37,7 @@ import {
   formatHarnessModelRefusal,
   type StartingStatus,
 } from "../messages/blocks";
+import { controlPlaneText, envSecretValues } from "../control-plane-text";
 import {
   formatAttributedRequest,
   formatChannelContext,
@@ -434,16 +435,21 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     if (promptResult.reason === "no_images_delivered") return refused();
     if (promptResult.reason === "provider_not_connected") {
       // The control plane names the provider and where to connect it.
-      await postMessage(env.SLACK_BOT_TOKEN, channel, escapeMrkdwnText(promptResult.message), {
-        thread_ts: threadTs,
-      });
+      await postMessage(
+        env.SLACK_BOT_TOKEN,
+        channel,
+        controlPlaneText(promptResult.message, envSecretValues(env)),
+        {
+          thread_ts: threadTs,
+        }
+      );
       return refused();
     }
     if (promptResult.reason === "harness_model_incompatible") {
       await postMessage(
         env.SLACK_BOT_TOKEN,
         channel,
-        formatHarnessModelRefusal(promptResult.message),
+        formatHarnessModelRefusal(promptResult.message, envSecretValues(env)),
         { thread_ts: threadTs }
       );
       return refused();

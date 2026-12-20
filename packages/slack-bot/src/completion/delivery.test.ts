@@ -2,6 +2,7 @@ import { TEST_MODELS } from "@open-inspect/shared/models";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { processSlackCompletion, shouldDeclineReply } from "./delivery";
 import { resetWorkingStatusForTests } from "../reactions";
+import { resetErrorReportThrottleForTests } from "../error-messages";
 import { extractAgentResponse } from "./extractor";
 import { deliverMediaArtifacts } from "./media-upload";
 import type { SlackCompletionJob } from "./job";
@@ -128,6 +129,7 @@ describe("processSlackCompletion", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     resetWorkingStatusForTests();
+    resetErrorReportThrottleForTests();
     vi.mocked(extractAgentResponse).mockReset();
     vi.mocked(deliverMediaArtifacts).mockReset();
   });
@@ -217,6 +219,38 @@ describe("processSlackCompletion", () => {
 
     expect(deliverMediaArtifacts).toHaveBeenCalledOnce();
     expect(reactionMethods(fetchMock.mock.calls)).toContain("reactions.remove");
+  });
+
+  it("posts an agent failure as an actionable message with the trace id, not the raw error", async () => {
+    vi.mocked(extractAgentResponse).mockResolvedValue({
+      textContent: "",
+      toolCalls: [],
+      artifacts: [],
+      mediaArtifacts: [],
+      success: false,
+      error: "sandbox boot timed out after 300s at /Users/alice/pit/packages/x.ts",
+    });
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("files.getUploadURLExternal")) {
+        return Response.json({ ok: true, upload_url: "https://files.example/u", file_id: "F1" });
+      }
+      if (url.startsWith("https://files.example/")) return new Response("", { status: 200 });
+      return Response.json({ ok: true, channel: "C123", ts: "111.999" });
+    });
+    const env = makeEnv({ ERROR_REPORTS_MODE: "snippet" });
+    await processSlackCompletion(job({ success: false, error: undefined }), env);
+    const posts = fetch.mock.calls
+      .map(([url, init]) => ({ url: String(url), body: String(init?.body ?? "") }))
+      .filter((c) => c.url.endsWith("chat.postMessage"));
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body).toContain("The sandbox did not start.");
+    expect(posts[0]!.body).toContain("trace-1");
+    expect(posts[0]!.body).not.toContain("The agent failed");
+    expect(posts[0]!.body).not.toContain("/Users/alice");
+    expect(
+      fetch.mock.calls.some(([url]) => String(url).includes("files.completeUploadExternal"))
+    ).toBe(true);
   });
 
   it("retries a closure lookup failure before publishing anything", async () => {
@@ -532,9 +566,10 @@ describe("processSlackCompletion", () => {
       await expect(processSlackCompletion(job({ success }), makeEnv())).resolves.toEqual({
         kind: "ack",
       });
-      expect(fetch).toHaveBeenCalledTimes(5);
+      const posts = fetch.mock.calls.filter(([url]) => String(url).includes("chat.postMessage"));
+      expect(posts).toHaveLength(1);
       expect(String(fetch.mock.calls[0]?.[0])).toContain("chat.postMessage");
-      expect(reactionMethods(fetch.mock.calls)).toContain("reactions.remove");
+      expect(reactionMethods(fetch.mock.calls)).toContain("reactions.add");
     }
   );
 

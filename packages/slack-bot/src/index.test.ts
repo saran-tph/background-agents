@@ -713,7 +713,7 @@ describe("POST /events", () => {
         expect.objectContaining({
           channel: "C123",
           thread_ts: "111.222",
-          text: "Sorry, I couldn't create a session. Please try again.",
+          text: expect.stringContaining("Something went wrong on my side."),
         }),
       ])
     );
@@ -721,6 +721,72 @@ describe("POST /events", () => {
       env.SLACK_KV as unknown as { put: ReturnType<typeof vi.fn> }
     ).put.mock.calls.find(([key]) => key === "thread:C123:111.222");
     expect(threadMappingWrite).toBeUndefined();
+
+    slackFetch.mockRestore();
+  });
+
+  it("redacts a token-shaped control plane message before posting a provider refusal", async () => {
+    const order: string[] = [];
+    const slackFetch = mockSlackFetch(order);
+    const env = makeSessionEnv(order, {
+      sessionStatus: 409,
+      session: {
+        error: `Provider key ${["sk-or-v1", "abcdefghijklmnopqrstuvwx"].join("-")} is not connected`,
+        code: "provider_not_connected",
+      },
+    });
+    const ctx = makeCtx();
+
+    const response = await app.fetch(
+      slackEventRequest({
+        type: "app_mention",
+        text: "<@B123> fix the auth tests",
+        user: "U123",
+        channel: "C123",
+        ts: "111.333",
+      }),
+      env,
+      ctx
+    );
+
+    expect(response.status).toBe(200);
+    await flushWaitUntil(ctx);
+    const posts = slackApiBodies(slackFetch, "chat.postMessage");
+    expect(posts.length).toBeGreaterThan(0);
+    for (const post of posts) expect(String(post.text)).not.toContain(["sk-or-v1", ""].join("-"));
+    expect(posts.map((post) => String(post.text)).join("\n")).toContain("[redacted]");
+
+    slackFetch.mockRestore();
+  });
+
+  it("redacts a token-shaped value in a prompt provider refusal before posting it", async () => {
+    const order: string[] = [];
+    const slackFetch = mockSlackFetch(order);
+    const env = makeSessionEnv(order, {
+      promptStatus: 400,
+      prompt: {
+        error: `Provider key ${["sk-or-v1", "abcdefghijklmnopqrstuvwx"].join("-")} was rejected`,
+        code: "provider_not_connected",
+      },
+    });
+    const ctx = makeCtx();
+
+    await app.fetch(
+      slackEventRequest({
+        type: "app_mention",
+        text: "<@B123> fix the auth tests",
+        user: "U123",
+        channel: "C123",
+        ts: "111.444",
+      }),
+      env,
+      ctx
+    );
+    await flushWaitUntil(ctx);
+
+    const posts = slackApiBodies(slackFetch, "chat.postMessage");
+    for (const post of posts) expect(String(post.text)).not.toContain(["sk-or-v1", ""].join("-"));
+    expect(posts.map((post) => String(post.text)).join("\n")).toContain("[redacted]");
 
     slackFetch.mockRestore();
   });
