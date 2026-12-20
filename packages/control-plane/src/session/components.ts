@@ -845,6 +845,9 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     async (input, requestLog) => {
       const pitRefusal = pitPolicyRefusal(env);
       if (pitRefusal) return { kind: "error", status: 503, error: pitRefusal };
+      if (await new SessionIndexStore(db).isGitHubReview(getPublicSessionId())) {
+        return { kind: "error", status: 403, error: "Review sessions cannot open pull requests" };
+      }
       const pullRequestService = new SessionPullRequestService({
         repository: sessionCoreRepository,
         artifactRepository,
