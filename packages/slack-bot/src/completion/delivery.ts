@@ -1,4 +1,4 @@
-import { postBlocks, postMessage, removeReaction } from "@open-inspect/shared/slack";
+import { postBlocks, postMessage } from "@open-inspect/shared/slack";
 import type { AgentResponse } from "@open-inspect/shared/types/artifacts";
 import { ProtectedReadError } from "@open-inspect/shared/completion/extractor";
 import type { Env } from "../types";
@@ -13,6 +13,7 @@ import { deliverMediaArtifacts } from "./media-upload";
 import { redactTokenShapes } from "./pit-redact";
 import { setAgentSessionStatusBestEffort } from "../activity-status";
 import { settleTurnProgress } from "../progress/progress-message";
+import { setStatusReaction } from "../reactions";
 import type { TurnOutcome } from "../progress/plan";
 
 const log = createLogger("completion-delivery");
@@ -299,40 +300,24 @@ export async function processSlackCompletion(
     };
   } finally {
     if (shouldClearReaction && job.reactionMessageTs) {
-      await clearThinkingReaction(env, job.channel, job.reactionMessageTs, job.traceId);
+      await settleRequestStatus(env, job);
     }
   }
 }
 
-async function clearThinkingReaction(
-  env: Env,
-  channel: string,
-  reactionMessageTs: string,
-  traceId?: string
-): Promise<void> {
-  try {
-    const reactionResult = await removeReaction(
-      env.SLACK_BOT_TOKEN,
-      channel,
-      reactionMessageTs,
-      "eyes"
-    );
-    if (!reactionResult.ok && reactionResult.error !== "no_reaction") {
-      log.warn("slack.reaction.remove", {
-        trace_id: traceId,
-        channel,
-        message_ts: reactionMessageTs,
-        reaction: "eyes",
-        slack_error: reactionResult.error,
-      });
+async function settleRequestStatus(env: Env, job: SlackCompletionJob): Promise<void> {
+  await setStatusReaction(
+    env,
+    {
+      channel: job.channel,
+      messageTs: job.reactionMessageTs ?? job.threadTs,
+      threadParentTs: job.threadTs,
+      traceId: job.traceId,
+    },
+    job.success ? "done" : "failed",
+    {
+      from: ["received", "starting", "working"],
+      overrides: job.context.statusReactions,
     }
-  } catch (error) {
-    log.warn("slack.reaction.remove", {
-      trace_id: traceId,
-      channel,
-      message_ts: reactionMessageTs,
-      reaction: "eyes",
-      error: error instanceof Error ? error : new Error(String(error)),
-    });
-  }
+  );
 }

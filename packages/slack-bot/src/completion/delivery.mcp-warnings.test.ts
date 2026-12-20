@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EventResponse } from "@open-inspect/shared/types/sandbox-events";
 import type { Env } from "../types";
 import { processSlackCompletion } from "./delivery";
+import { resetWorkingStatusForTests } from "../reactions";
 import type { SlackCompletionJob } from "./job";
 
 const job: SlackCompletionJob = {
@@ -83,7 +84,10 @@ function setup(
     if (url === "https://slack.com/api/chat.postMessage") {
       return Response.json({ ok: true, channel: job.channel, ts: "333.444" });
     }
-    if (url === "https://slack.com/api/reactions.remove") {
+    if (
+      url === "https://slack.com/api/reactions.remove" ||
+      url === "https://slack.com/api/reactions.add"
+    ) {
       return Response.json({ ok: true });
     }
     throw new Error(`Unexpected Slack request: ${url}`);
@@ -104,7 +108,10 @@ function setup(
   return { env, controlPlaneFetch, slackFetch };
 }
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.restoreAllMocks();
+  resetWorkingStatusForTests();
+});
 
 describe("MCP warning completion delivery", () => {
   it.each(["NO_REPLY", " no_reply. ", "", "   "])(
@@ -116,7 +123,7 @@ describe("MCP warning completion delivery", () => {
       await expect(processSlackCompletion(job, env)).resolves.toEqual({ kind: "ack" });
 
       expect(controlPlaneFetch).toHaveBeenCalledTimes(3);
-      expect(slackFetch).toHaveBeenCalledTimes(2);
+      expect(slackFetch).toHaveBeenCalledTimes(5);
       expect(slackFetch.mock.calls[0]?.[0]).toBe("https://slack.com/api/chat.postMessage");
       const payload = JSON.parse(String(slackFetch.mock.calls[0]?.[1]?.body));
       expect(payload).toMatchObject({ channel: job.channel, thread_ts: job.threadTs });
@@ -133,7 +140,9 @@ describe("MCP warning completion delivery", () => {
           ]),
         }),
       ]);
-      expect(slackFetch.mock.calls[1]?.[0]).toBe("https://slack.com/api/reactions.remove");
+      expect(slackFetch.mock.calls.map(([url]) => String(url))).toContain(
+        "https://slack.com/api/reactions.remove"
+      );
     }
   );
 
@@ -143,13 +152,19 @@ describe("MCP warning completion delivery", () => {
     await expect(processSlackCompletion(job, env)).resolves.toEqual({ kind: "ack" });
 
     expect(controlPlaneFetch).toHaveBeenCalledTimes(2);
-    expect(slackFetch).toHaveBeenCalledOnce();
-    expect(slackFetch.mock.calls[0]?.[0]).toBe("https://slack.com/api/reactions.remove");
-    expect(JSON.parse(String(slackFetch.mock.calls[0]?.[1]?.body))).toMatchObject({
-      channel: job.channel,
-      timestamp: job.reactionMessageTs,
-      name: "eyes",
-    });
+    expect(slackFetch.mock.calls.map(([url]) => String(url))).not.toContain(
+      "https://slack.com/api/chat.postMessage"
+    );
+    const removals = slackFetch.mock.calls
+      .filter(([url]) => String(url) === "https://slack.com/api/reactions.remove")
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    expect(removals).toContainEqual(
+      expect.objectContaining({
+        channel: job.channel,
+        timestamp: job.reactionMessageTs,
+        name: "eyes",
+      })
+    );
   });
 
   it.each([
@@ -170,7 +185,7 @@ describe("MCP warning completion delivery", () => {
     });
 
     expect(controlPlaneFetch).toHaveBeenCalledTimes(3);
-    expect(slackFetch).toHaveBeenCalledTimes(2);
+    expect(slackFetch).toHaveBeenCalledTimes(5);
     expect(slackFetch.mock.calls[0]?.[0]).toBe("https://slack.com/api/chat.postMessage");
     const payload = JSON.parse(String(slackFetch.mock.calls[0]?.[1]?.body));
     expect(payload.blocks[0]).toMatchObject({

@@ -1,9 +1,16 @@
-import { addReaction, DEFAULT_STATUS_EMOJI, removeReaction } from "@open-inspect/shared/slack";
+import {
+  addReaction,
+  DEFAULT_STATUS_EMOJI,
+  removeReaction,
+  type RequestStatus,
+  type StatusReactionOverrides,
+} from "@open-inspect/shared/slack";
 import {
   clearRequestStatus,
   createStatusState,
   setRequestStatus,
   type StatusDeps,
+  type StatusTarget,
 } from "@open-inspect/shared/slack/request-status";
 import type { Env } from "./types";
 
@@ -27,6 +34,25 @@ export async function addWorkingReaction(
 ): Promise<boolean> {
   await setRequestStatus(statusDeps(env), { channel, messageTs, traceId }, "received");
   return statusState.applied.get(`${channel}:${messageTs}`) === DEFAULT_STATUS_EMOJI.received;
+}
+
+export interface StatusReactionOptions {
+  from?: readonly RequestStatus[];
+  overrides?: StatusReactionOverrides;
+}
+
+export async function setStatusReaction(
+  env: Env,
+  target: StatusTarget,
+  status: RequestStatus,
+  options: StatusReactionOptions = {}
+): Promise<void> {
+  await setRequestStatus(
+    statusDeps(env),
+    { ...target, from: options.from },
+    status,
+    options.overrides
+  );
 }
 
 /** Take back the reaction from a request that never started a turn. Never throws. */

@@ -53,6 +53,7 @@ import { isDirectMessageChannel } from "../dm-utils";
 import { checkPublicationAccess, createSession } from "./control-plane-client";
 import { getAuthoritativeSlackSettings, type SlackSettings } from "../slack-settings";
 import { deliverPrompt } from "./prompt-delivery";
+import { setStatusReaction } from "../reactions";
 import { buildThreadSession, storeThreadSession } from "./thread-session-store";
 import {
   normalizeModelSelection,
@@ -455,6 +456,14 @@ export async function startSessionAndSendPrompt(
     threadTs,
     buildThreadSession(session.sessionId, target, model, reasoningEffort, messageTs, teamId)
   );
+  if (reactionMessageTs) {
+    await setStatusReaction(
+      env,
+      { channel, messageTs: reactionMessageTs, threadParentTs: threadTs, traceId },
+      "starting",
+      { from: ["received"] }
+    );
+  }
   return {
     sessionId: session.sessionId,
     messageId: delivery.data.messageId,

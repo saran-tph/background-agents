@@ -315,6 +315,11 @@ describe("POST /events", () => {
     // carries the session's link.
     expect(slackApiBodies(slackFetch, "reactions.add")).toEqual([
       expect.objectContaining({ channel: "C123", timestamp: "111.222", name: "eyes" }),
+      expect.objectContaining({
+        channel: "C123",
+        timestamp: "111.222",
+        name: "hourglass_flowing_sand",
+      }),
     ]);
     expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([
       expect.objectContaining({

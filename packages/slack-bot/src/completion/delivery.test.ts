@@ -1,6 +1,7 @@
 import { TEST_MODELS } from "@open-inspect/shared/models";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { processSlackCompletion, shouldDeclineReply } from "./delivery";
+import { resetWorkingStatusForTests } from "../reactions";
 import { extractAgentResponse } from "./extractor";
 import { deliverMediaArtifacts } from "./media-upload";
 import type { SlackCompletionJob } from "./job";
@@ -55,6 +56,13 @@ function makeEnv(overrides: Partial<Env> = {}): Env {
     LOG_LEVEL: "error",
     ...overrides,
   };
+}
+
+function reactionMethods(calls: ReadonlyArray<readonly unknown[]>): string[] {
+  return calls
+    .map(([url]) => String(url))
+    .filter((url) => url.includes("reactions."))
+    .map((url) => url.slice(url.lastIndexOf("/") + 1));
 }
 
 function job(overrides: Partial<SlackCompletionJob> = {}): SlackCompletionJob {
@@ -119,6 +127,7 @@ function declinedAgentResponse(overrides: Partial<AgentResponse> = {}): AgentRes
 describe("processSlackCompletion", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    resetWorkingStatusForTests();
     vi.mocked(extractAgentResponse).mockReset();
     vi.mocked(deliverMediaArtifacts).mockReset();
   });
@@ -153,10 +162,10 @@ describe("processSlackCompletion", () => {
       traceId: "trace-1",
       onShareAttempt: expect.any(Function),
     });
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock).toHaveBeenCalledTimes(6);
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("chat.postMessage");
     expect(String(fetchMock.mock.calls[1]?.[0])).toContain("chat.postMessage");
-    expect(String(fetchMock.mock.calls[2]?.[0])).toContain("reactions.remove");
+    expect(reactionMethods(fetchMock.mock.calls)).toContain("reactions.remove");
   });
 
   it("suppresses an automation completion with only a coordinate/session tombstone", async () => {
@@ -189,7 +198,7 @@ describe("processSlackCompletion", () => {
     await processSlackCompletion(job(), makeEnv());
 
     expect(deliverMediaArtifacts).not.toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(5);
     const request = fetchMock.mock.calls[0]?.[1];
     const body = JSON.parse(String(request?.body)) as Record<string, unknown>;
     expect(body).not.toHaveProperty("text");
@@ -207,7 +216,7 @@ describe("processSlackCompletion", () => {
     await processSlackCompletion(job(), makeEnv());
 
     expect(deliverMediaArtifacts).toHaveBeenCalledOnce();
-    expect(String(fetchMock.mock.calls[1]?.[0])).toContain("reactions.remove");
+    expect(reactionMethods(fetchMock.mock.calls)).toContain("reactions.remove");
   });
 
   it("retries a closure lookup failure before publishing anything", async () => {
@@ -338,7 +347,7 @@ describe("processSlackCompletion", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(String(fetch.mock.calls[0][0])).toContain("chat.postMessage");
     expect(String(fetch.mock.calls[0][1]?.body)).toContain("Previous prompt completed.");
-    expect(String(fetch.mock.calls[1][0])).toContain("reactions.remove");
+    expect(reactionMethods(fetch.mock.calls)).toContain("reactions.add");
   });
 
   it.each(["allowed", "denied", "unavailable"] as const)(
@@ -450,8 +459,8 @@ describe("processSlackCompletion", () => {
       await expect(processSlackCompletion(job(), env)).resolves.toEqual({ kind: "ack" });
 
       expect(deliverMediaArtifacts).toHaveBeenCalledOnce();
-      expect(fetch).toHaveBeenCalledOnce();
-      expect(String(fetch.mock.calls[0]?.[0])).toContain("reactions.remove");
+      expect(fetch).toHaveBeenCalledTimes(4);
+      expect(reactionMethods(fetch.mock.calls)).toContain("reactions.remove");
     }
   );
 
@@ -470,9 +479,9 @@ describe("processSlackCompletion", () => {
     await expect(processSlackCompletion(job(), env)).resolves.toEqual({ kind: "ack" });
 
     expect(env.CONTROL_PLANE.fetch).toHaveBeenCalledTimes(2);
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(5);
     expect(String(fetch.mock.calls[0]?.[0])).toContain("chat.postMessage");
-    expect(String(fetch.mock.calls[1]?.[0])).toContain("reactions.remove");
+    expect(reactionMethods(fetch.mock.calls)).toContain("reactions.remove");
   });
 
   it("does not replay accepted media if the following closure check throws", async () => {
@@ -523,9 +532,9 @@ describe("processSlackCompletion", () => {
       await expect(processSlackCompletion(job({ success }), makeEnv())).resolves.toEqual({
         kind: "ack",
       });
-      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(fetch).toHaveBeenCalledTimes(5);
       expect(String(fetch.mock.calls[0]?.[0])).toContain("chat.postMessage");
-      expect(String(fetch.mock.calls[1]?.[0])).toContain("reactions.remove");
+      expect(reactionMethods(fetch.mock.calls)).toContain("reactions.remove");
     }
   );
 
@@ -764,8 +773,8 @@ describe("processSlackCompletion", () => {
     );
 
     expect(deliverMediaArtifacts).not.toHaveBeenCalled();
-    expect(fetchMock).toHaveBeenCalledOnce();
-    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("reactions.remove");
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(reactionMethods(fetchMock.mock.calls)).toContain("reactions.remove");
   });
 
   it("posts the interactive fallback when a session produces the sentinel", async () => {
@@ -778,7 +787,7 @@ describe("processSlackCompletion", () => {
     await processSlackCompletion(job({ source: "session" }), makeEnv());
 
     expect(String(fetchMock.mock.calls[0]?.[0])).toContain("chat.postMessage");
-    expect(String(fetchMock.mock.calls[1]?.[0])).toContain("reactions.remove");
+    expect(reactionMethods(fetchMock.mock.calls)).toContain("reactions.remove");
   });
 });
 

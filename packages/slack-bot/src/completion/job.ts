@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { StatusReactionOverridesSchema } from "@open-inspect/shared/slack";
 
 const slackCompletionContextSchema = z.object({
   repoFullName: z.string(),
   model: z.string(),
   reasoningEffort: z.string().optional(),
+  statusReactions: StatusReactionOverridesSchema.optional(),
 });
 
 /**

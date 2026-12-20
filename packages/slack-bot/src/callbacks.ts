@@ -25,6 +25,7 @@ import {
 } from "./sessions/thread-session-store";
 import { setAgentSessionStatusBestEffort } from "./activity-status";
 import { updateTurnProgress } from "./progress/progress-message";
+import { setStatusReaction } from "./reactions";
 
 const log = createLogger("callback");
 
@@ -352,6 +353,7 @@ callbacksRouter.post("/complete", async (c) => {
         repoFullName: valid.context.repoFullName,
         model: valid.context.model,
         reasoningEffort: valid.context.reasoningEffort,
+        statusReactions: valid.context.statusReactions,
       },
       traceId,
     }),
@@ -403,6 +405,19 @@ callbacksRouter.post("/activity", async (c) => {
     return c.json({ error: "unauthorized" }, 401);
   }
 
+  if (!valid.context.automationId && valid.context.reactionMessageTs) {
+    await setStatusReaction(
+      c.env,
+      {
+        channel: valid.context.channel,
+        messageTs: valid.context.reactionMessageTs,
+        threadParentTs: valid.context.threadTs,
+        traceId,
+      },
+      "working",
+      { from: ["received", "starting"], overrides: valid.context.statusReactions }
+    );
+  }
   // Completion waits for this acknowledgement before delivering the final reply.
   // Automation threads carry no status: a write would create a Slack session
   // that no completion ever moves out of `processing`.
