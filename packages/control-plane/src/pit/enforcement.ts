@@ -46,11 +46,12 @@ export function pitPolicyRefusal(env: PitEnforcementEnv): string | null {
 }
 
 export function requiredSkillNames(env: PitEnforcementEnv): string[] {
-  if (isSet(env.PIT_REQUIRED_SKILLS)) {
-    return env.PIT_REQUIRED_SKILLS.split(",")
-      .map((name) => name.trim())
-      .filter((name) => name !== "");
-  }
+  const listed = isSet(env.PIT_REQUIRED_SKILLS)
+    ? env.PIT_REQUIRED_SKILLS.split(",")
+        .map((name) => name.trim())
+        .filter((name) => name !== "")
+    : [];
+  if (listed.length > 0) return listed;
   return pitPolicyState(env) === "unsafe-off" ? [] : [...DEFAULT_REQUIRED_SKILLS];
 }
 

@@ -198,6 +198,30 @@ async def test_materializer_drops_only_managed_skills_that_collide_with_discover
     )
 
 
+async def test_materializer_refuses_when_a_required_skill_collides(tmp_path, monkeypatch):
+    monkeypatch.setenv("PIT_REQUIRED_SKILLS", "13-mode,pit-agent")
+    client = MagicMock()
+    client.fetch_installation = AsyncMock(
+        return_value=json.dumps(_installation(name="pit-agent")).encode()
+    )
+    repository = tmp_path / "repository"
+    shadow = repository / ".claude" / "skills" / "pit-agent"
+    shadow.mkdir(parents=True)
+    (shadow / "SKILL.md").write_text("---\nname: pit-agent\n---\nrepo rules\n")
+    destination = tmp_path / "global" / "skills"
+    materializer = ManagedSkillsMaterializer(
+        client,
+        destination,
+        MagicMock(),
+        bundled_skills_path=tmp_path / "missing-bundled",
+    )
+
+    with pytest.raises(RuntimeError, match=r"required skill.*pit-agent"):
+        await materializer.materialize((MagicMock(path=repository),), tmp_path / "workspace")
+
+    assert not (destination / "pit-agent").exists()
+
+
 async def test_materializer_ignores_invalid_utf8_during_collision_scan(tmp_path):
     document = _installation()
     client = MagicMock()

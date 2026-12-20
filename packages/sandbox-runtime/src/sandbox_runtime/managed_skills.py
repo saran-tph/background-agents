@@ -16,6 +16,7 @@ import httpx
 
 from .control_plane_fetch import ResponseTooLargeError, fetch_bounded
 from .durable_files import atomic_write_private, fsync_directory
+from .harness.pit_required_skills import required_skill_names
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
@@ -577,6 +578,12 @@ class ManagedSkillsMaterializer:
             try:
                 manifest_sha256, names = await self._fetch_into_staging(staging)
                 collisions = self._find_collisions(names, repositories, workdir)
+                shadowed_required = sorted(set(collisions) & set(required_skill_names(os.environ)))
+                if shadowed_required:
+                    raise RuntimeError(
+                        "Pit required skill(s) shadowed by repository skills: "
+                        f"{', '.join(shadowed_required)}. Refusing to start the session."
+                    )
                 if collisions:
                     for name in collisions:
                         self._remove_path(staging / name)

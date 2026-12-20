@@ -46,6 +46,12 @@ describe("requiredSkillNames", () => {
     expect(requiredSkillNames({ PIT_POLICY: policy })).toEqual(["13-mode", "pit-agent"]);
     expect(requiredSkillNames(closed)).toEqual(["13-mode", "pit-agent"]);
   });
+  it("treats a list with no names as unset, as the sandbox does", () => {
+    expect(requiredSkillNames({ PIT_POLICY: policy, PIT_REQUIRED_SKILLS: " , ," })).toEqual([
+      "13-mode",
+      "pit-agent",
+    ]);
+  });
   it("takes an explicit list over the default", () => {
     expect(requiredSkillNames({ PIT_POLICY: policy, PIT_REQUIRED_SKILLS: " a, b ,," })).toEqual([
       "a",

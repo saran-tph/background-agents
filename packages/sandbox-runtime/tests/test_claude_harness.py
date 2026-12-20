@@ -189,7 +189,7 @@ class TestOptions:
             "feedbackDrafts": "off",
             "feedbackSurveyRate": 0,
         }
-        assert options["setting_sources"] == ["user", "project"]
+        assert options["setting_sources"] == ["user"]
         assert options["include_partial_messages"] is True
         assert options["forward_subagent_text"] is False
         assert options["max_buffer_size"] == MAX_STDOUT_MESSAGE_BYTES
@@ -248,7 +248,7 @@ class TestOptions:
             "feedbackSurveyRate": 0,
             "claudeMdExcludes": [str(tmp_path / "AGENTS.md")],
         }
-        assert options["setting_sources"] == ["user", "project"]
+        assert options["setting_sources"] == ["user"]
 
     async def test_stdout_ceiling_clears_the_whole_attachment_budget(self, tmp_path: Path) -> None:
         """One NDJSON line carries every attachment the runtime accepts.

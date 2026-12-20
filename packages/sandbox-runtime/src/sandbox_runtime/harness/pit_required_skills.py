@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
-from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from .base import HarnessStartError
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from pathlib import Path
 
 REQUIRED_SKILLS_ENV: Final = "PIT_REQUIRED_SKILLS"
 ALLOW_NO_POLICY_ENV: Final = "PIT_ALLOW_NO_POLICY"
@@ -19,6 +21,10 @@ def _names(environ: Mapping[str, str]) -> list[str]:
     return [] if environ.get(ALLOW_NO_POLICY_ENV) == "1" else list(DEFAULT_REQUIRED_SKILLS)
 
 
+def required_skill_names(environ: Mapping[str, str]) -> list[str]:
+    return _names(environ)
+
+
 def require_claude_harness(harness_id: str, environ: Mapping[str, str]) -> None:
     if _names(environ) and harness_id != PIT_HARNESS:
         raise HarnessStartError(
@@ -27,9 +33,7 @@ def require_claude_harness(harness_id: str, environ: Mapping[str, str]) -> None:
 
 
 def check_required_skills(config_dir: Path, environ: Mapping[str, str]) -> None:
-    missing = [
-        n for n in _names(environ) if not (config_dir / "skills" / n / "SKILL.md").is_file()
-    ]
+    missing = [n for n in _names(environ) if not (config_dir / "skills" / n / "SKILL.md").is_file()]
     if missing:
         raise HarnessStartError(
             f"Pit required skill(s) missing from the sandbox skill set: {', '.join(missing)}. "

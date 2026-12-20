@@ -58,7 +58,7 @@ async def test_unavailable_managed_names_cannot_fall_back_to_native_sources(tmp_
     unavailable = f.harness.build_options("claude-sonnet-4-6", None)
     assert "example" not in file_mcp_servers(unavailable)
     assert json.loads(unavailable["settings"])["deniedMcpServers"] == [{"serverName": "example"}]
-    assert unavailable["setting_sources"] == ["user", "project"]
+    assert unavailable["setting_sources"] == ["user"]
     assert not unavailable.get("strict_mcp_config")
     await f.harness.prepare_managed_mcp({"example"})
     available = f.harness.build_options("claude-sonnet-4-6", None)

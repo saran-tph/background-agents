@@ -367,7 +367,7 @@ class ClaudeHarness:
                 mcp_policy_settings(self.config.mcp_servers, self._managed_mcp_allowed),
                 self.config.claude_md_excludes,
             ),
-            "setting_sources": ["user", "project"],
+            "setting_sources": ["user"],
             "include_partial_messages": True,
             "forward_subagent_text": False,
             "max_buffer_size": MAX_STDOUT_MESSAGE_BYTES,

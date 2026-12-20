@@ -128,7 +128,8 @@ class FakeStatement implements SqlStatement {
     }
     if (this.query === "SELECT github_review FROM sessions WHERE id = ?") {
       this.db.githubReviewBinds.push(this.bound[0]);
-      if (this.db.githubReviewFails) return Promise.reject(new Error("D1_ERROR: no such table: sessions"));
+      if (this.db.githubReviewFails)
+        return Promise.reject(new Error("D1_ERROR: no such table: sessions"));
       return Promise.resolve({ github_review: this.db.githubReview } as T);
     }
     if (this.query.includes("FROM model_provider_accounts")) {
@@ -739,6 +740,18 @@ describe("UserEnvResolver", () => {
       const h = makeHarness({ requirePolicy: true, pitPolicy: "{not json" });
 
       await expect(h.resolver.getUserEnvVars()).rejects.toThrow(/PIT_POLICY/);
+    });
+
+    it("refuses a repo-less session so global and team secrets cannot merge in", async () => {
+      const h = makeHarness({
+        pitPolicy,
+        session: sessionRow({ repo_owner: null, repo_name: null, repo_id: null }),
+        memberRows: [],
+      });
+      h.db.providerAuthRows = providerAuthRows(API_KEY_MODES);
+      h.db.globalSecretRows = await secretRows({ API_URL: "https://staging.acme.dev" });
+
+      await expect(h.resolver.getUserEnvVars()).rejects.toThrow(/repo-less/);
     });
 
     it("passes staging secrets through", async () => {
