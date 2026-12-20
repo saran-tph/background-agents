@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type * as SlackModule from "@open-inspect/shared/slack";
-import { postEphemeral } from "@open-inspect/shared/slack";
+import { postEphemeral, postMessage } from "@open-inspect/shared/slack";
 import { setAgentSessionStatusBestEffort } from "../activity-status";
+import { setStatusReaction } from "../reactions";
 import { enrollActor, readSessionWork, stopSession } from "../sessions/control-plane-client";
 import { lookupThreadSession } from "../sessions/thread-session-store";
 import type { Env } from "../types";
@@ -11,8 +12,10 @@ import { handleAgentSessionStopped } from "./session-stopped";
 vi.mock("@open-inspect/shared/slack", async (importOriginal) => ({
   ...(await importOriginal<typeof SlackModule>()),
   postEphemeral: vi.fn(),
+  postMessage: vi.fn(),
 }));
 vi.mock("../activity-status", () => ({ setAgentSessionStatusBestEffort: vi.fn() }));
+vi.mock("../reactions", () => ({ setStatusReaction: vi.fn() }));
 vi.mock("../sessions/control-plane-client", () => ({
   enrollActor: vi.fn(),
   readSessionWork: vi.fn(),
@@ -49,13 +52,56 @@ describe("handleAgentSessionStopped", () => {
 
     await handleAgentSessionStopped(event, env, "trace-1");
 
-    expect(stopSession).toHaveBeenCalledWith(env, "session-1", "U123", "trace-1");
+    expect(stopSession).toHaveBeenCalledWith(env, "session-1", "U123", "trace-1", {
+      displayName: "Ajan",
+      via: "slack_stop_button",
+    });
     expect(setAgentSessionStatusBestEffort).toHaveBeenCalledWith(env, "C123", "111.222", "active", {
       event: "stopped",
       traceId: "trace-1",
       sessionId: "session-1",
     });
+    expect(setStatusReaction).toHaveBeenCalledWith(
+      env,
+      { channel: "C123", messageTs: "111.222", threadParentTs: "111.222", traceId: "trace-1" },
+      "stopped"
+    );
+    expect(postMessage).toHaveBeenCalledWith(env.SLACK_BOT_TOKEN, "C123", "Stopped by <@U123>", {
+      thread_ts: "111.222",
+    });
     expect(postEphemeral).not.toHaveBeenCalled();
+  });
+
+  it("announces a stop at most once per session per minute", async () => {
+    vi.mocked(lookupThreadSession).mockResolvedValue({
+      sessionId: "session-throttle",
+      repoId: "acme/app",
+      repoFullName: "acme/app",
+      model: "anthropic/claude-sonnet-5-5",
+      createdAt: 1,
+    } as Awaited<ReturnType<typeof lookupThreadSession>>);
+    vi.mocked(stopSession).mockResolvedValue("stopped");
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-21T10:00:00Z"));
+      vi.mocked(stopSession).mockResolvedValue("stopped");
+      await handleAgentSessionStopped(event, env, "trace-1");
+      vi.setSystemTime(new Date("2026-12-21T10:00:30Z"));
+      await handleAgentSessionStopped(event, env, "trace-2");
+      expect(postMessage).toHaveBeenCalledTimes(1);
+      vi.setSystemTime(new Date("2026-12-21T10:01:01Z"));
+      await handleAgentSessionStopped(event, env, "trace-3");
+      expect(postMessage).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not announce a stop the control plane refused", async () => {
+    vi.mocked(stopSession).mockResolvedValue("forbidden");
+    await handleAgentSessionStopped(event, env, "trace-1");
+    expect(postMessage).not.toHaveBeenCalled();
+    expect(setStatusReaction).not.toHaveBeenCalled();
   });
 
   it("keeps the status and says so when a queued request will still run", async () => {
@@ -102,7 +148,7 @@ describe("handleAgentSessionStopped", () => {
       "xoxb-test",
       "C123",
       "U123",
-      expect.stringContaining("hasn't started yet"),
+      expect.stringContaining("couldn't find a running session for this thread"),
       { thread_ts: "111.222" }
     );
   });

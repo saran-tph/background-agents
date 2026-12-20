@@ -908,6 +908,28 @@ export class SessionIndexStore {
     return statements;
   }
 
+  async listStaleActiveSessions(
+    staleBefore: number,
+    limit: number,
+    after: { updatedAt: number; id: string } | null
+  ): Promise<Array<{ id: string; updatedAt: number }>> {
+    const cursor = after ? "AND (updated_at > ? OR (updated_at = ? AND id > ?))" : "";
+    const binds = after
+      ? [staleBefore, after.updatedAt, after.updatedAt, after.id, limit]
+      : [staleBefore, limit];
+    const result = await this.db
+      .prepare(
+        `SELECT id, updated_at AS updatedAt FROM sessions
+         WHERE status = 'active' AND updated_at < ? ${cursor}
+         ORDER BY updated_at ASC, id ASC
+         LIMIT ?`
+      )
+      .bind(...binds)
+      .all<{ id: string; updatedAt: number }>();
+
+    return result.results ?? [];
+  }
+
   /**
    * Warm sessions that never received a prompt, untouched since `staleBefore`.
    *

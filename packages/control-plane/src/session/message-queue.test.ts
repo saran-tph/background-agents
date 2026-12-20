@@ -2816,6 +2816,34 @@ describe("SessionMessageQueue", () => {
     expect(h.sessionStatus.reconcileAfterExecution).not.toHaveBeenCalled();
   });
 
+  it("fails the next pending prompt when a launch gives up, and nothing when none is queued", async () => {
+    const h = buildQueue();
+    h.repository.getNextPendingMessage.mockReturnValueOnce(
+      createMessage({ id: "msg-head", status: "pending" })
+    );
+    h.repository.getMessageById.mockReturnValue(
+      createMessage({ id: "msg-head", status: "pending" })
+    );
+    h.repository.listPendingMessagesWithCreatedAt.mockReturnValue([
+      { id: "msg-head", created_at: 700 },
+    ]);
+
+    await h.queue.failBootPrompt("Secrets refused (staging only)");
+    await h.backgroundTasks.settle();
+
+    expect(h.repository.recordMessageCompletion).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: "msg-head", error: "Secrets refused (staging only)" }),
+      expect.any(Number),
+      "pending"
+    );
+    expect(h.sessionStatus.reconcileAfterExecution).toHaveBeenCalledWith(false);
+
+    h.repository.recordMessageCompletion.mockClear();
+    h.repository.getNextPendingMessage.mockReturnValueOnce(null);
+    await h.queue.failBootPrompt("warm start failed");
+    expect(h.repository.recordMessageCompletion).not.toHaveBeenCalled();
+  });
+
   it("does nothing when the named prompt no longer exists", async () => {
     const h = buildQueue();
     h.repository.getMessageById.mockReturnValue(null);

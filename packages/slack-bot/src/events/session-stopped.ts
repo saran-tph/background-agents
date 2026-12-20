@@ -8,9 +8,10 @@
  * https://docs.slack.dev/reference/events/agent_session_stopped
  */
 
-import { postEphemeral } from "@open-inspect/shared/slack";
+import { postEphemeral, postMessage } from "@open-inspect/shared/slack";
 import { setAgentSessionStatusBestEffort } from "../activity-status";
 import { createLogger } from "../logger";
+import { setStatusReaction } from "../reactions";
 import { enrollActor, readSessionWork, stopSession } from "../sessions/control-plane-client";
 import { lookupThreadSession } from "../sessions/thread-session-store";
 import type { Env } from "../types";
@@ -20,10 +21,23 @@ const log = createLogger("session-stopped");
 
 export const AGENT_SESSION_STOPPED_EVENT = "agent_session_stopped";
 
+const STOP_VIA = "slack_stop_button";
+const STOP_ANNOUNCE_INTERVAL_MS = 60_000;
+const lastStopAnnouncement = new Map<string, number>();
+
+function shouldAnnounceStop(sessionId: string, now: number): boolean {
+  for (const [id, at] of lastStopAnnouncement) {
+    if (now - at >= STOP_ANNOUNCE_INTERVAL_MS) lastStopAnnouncement.delete(id);
+  }
+  if (lastStopAnnouncement.has(sessionId)) return false;
+  lastStopAnnouncement.set(sessionId, now);
+  return true;
+}
+
 const FORBIDDEN_NOTICE = "You don't have permission to stop this session.";
 const ERROR_NOTICE = "I couldn't stop the session. Try again, or stop it from the web app.";
-const NOT_STARTED_NOTICE =
-  "The session hasn't started yet, so there was nothing to stop. If it starts, you can stop it then.";
+const NO_SESSION_NOTICE =
+  "I couldn't find a running session for this thread, so there was nothing to stop.";
 const QUEUED_NOTICE =
   "Anything that was running has stopped, but another request is queued or already running. Use Stop again if you want to stop that one too.";
 
@@ -64,7 +78,7 @@ export async function handleAgentSessionStopped(
     // activity refresh.
     log.info("slack.agent_session_stopped", { ...base, outcome: "no_session" });
     await setStatus("active");
-    await notify(NOT_STARTED_NOTICE);
+    await notify(NO_SESSION_NOTICE);
     return;
   }
 
@@ -72,7 +86,10 @@ export async function handleAgentSessionStopped(
   const enrollment = await enrollActor(env, actor, traceId);
   const result =
     enrollment === "enrolled"
-      ? await stopSession(env, mapping.sessionId, user, traceId)
+      ? await stopSession(env, mapping.sessionId, user, traceId, {
+          displayName: actor.displayName,
+          via: STOP_VIA,
+        })
       : enrollment === "unavailable"
         ? "error"
         : "forbidden";
@@ -83,6 +100,30 @@ export async function handleAgentSessionStopped(
   });
 
   if (result === "stopped") {
+    log.info("slack.session_stopped_by", {
+      ...base,
+      session_id: mapping.sessionId,
+      stopped_by: user,
+      display_name: actor.displayName,
+      via: STOP_VIA,
+    });
+    await setStatusReaction(
+      env,
+      { channel, messageTs: threadTs, threadParentTs: threadTs, traceId },
+      "stopped"
+    );
+    if (shouldAnnounceStop(mapping.sessionId, Date.now())) {
+      try {
+        await postMessage(env.SLACK_BOT_TOKEN, channel, `Stopped by <@${user}>`, {
+          thread_ts: threadTs,
+        });
+      } catch (error) {
+        log.warn("slack.session_stopped_by.announce", {
+          ...base,
+          error: error instanceof Error ? error : new Error(String(error)),
+        });
+      }
+    }
     // Stop ends the running turn only; a queued prompt still runs after it.
     if ((await readSessionWork(env, mapping.sessionId, channel, traceId)) === "busy") {
       await notify(QUEUED_NOTICE);

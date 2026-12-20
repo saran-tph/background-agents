@@ -359,7 +359,8 @@ export async function stopSession(
   env: ControlPlaneEnv,
   sessionId: string,
   slackUserId: string,
-  traceId?: string
+  traceId?: string,
+  stopper: { displayName?: string; via?: string } = {}
 ): Promise<StopSessionResult> {
   const base = { trace_id: traceId, session_id: sessionId, slack_user_id: slackUserId };
   try {
@@ -370,8 +371,12 @@ export async function stopSession(
         url: `https://internal/sessions/${encodeURIComponent(sessionId)}/stop`,
         actor: `slack:${slackUserId}`,
         traceId,
+        body: JSON.stringify({ displayName: stopper.displayName, via: stopper.via }),
       },
-      { signal: AbortSignal.timeout(OUTBOUND_REQUEST_TIMEOUT_MS) }
+      {
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(OUTBOUND_REQUEST_TIMEOUT_MS),
+      }
     );
     if (response.ok) return "stopped";
     log.warn("control_plane.stop_session", { ...base, http_status: response.status });

@@ -113,6 +113,7 @@ const ENV_CONFIG_KEYS = {
   SECRETS_CAP_ENFORCEMENT: true,
   TEAMS_ENFORCEMENT: true,
   LOG_LEVEL: true,
+  IDLE_SESSION_RECONCILER_ENFORCE: true,
 } as const satisfies Record<keyof EnvConfig, true>;
 
 /** The `EnvConfig` field names, for checking documentation against the type. */

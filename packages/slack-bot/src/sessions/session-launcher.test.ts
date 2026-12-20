@@ -10,7 +10,7 @@ import { getUserRepoBranchPreference } from "../branch-preferences";
 import type * as BranchPreferencesModule from "../branch-preferences";
 import { checkPublicationAccess, createSession } from "./control-plane-client";
 import { deliverPrompt } from "./prompt-delivery";
-import { buildThreadSession, storeThreadSession } from "./thread-session-store";
+import { buildThreadSession, clearThreadSession, storeThreadSession } from "./thread-session-store";
 import type * as ThreadSessionStoreModule from "./thread-session-store";
 import {
   announceLaunchedSession,
@@ -59,6 +59,7 @@ vi.mock("./thread-session-store", async (importOriginal) => {
     ...actual,
     buildThreadSession: vi.fn(actual.buildThreadSession),
     storeThreadSession: vi.fn(),
+    clearThreadSession: vi.fn(),
   };
 });
 
@@ -159,7 +160,7 @@ describe("startSessionAndSendPrompt team boundaries", () => {
     const env = makeEnv();
 
     expect(await startSessionAndSendPrompt(env, { ...options, teamId: "team-a" })).toBeNull();
-    expect(postMessage).toHaveBeenCalledWith("xoxb-test", "C123", message, {
+    expect(postMessage).toHaveBeenCalledWith(env.SLACK_BOT_TOKEN, "C123", message, {
       thread_ts: "111.222",
     });
     expect(deliverPrompt).not.toHaveBeenCalled();
@@ -186,12 +187,17 @@ describe("startSessionAndSendPrompt team boundaries", () => {
   });
 
   it("posts the control plane's allowed-list message for a refused base and starts nothing", async () => {
-    const message = 'Pull requests for acme/web can target: feature/base, develop. "x" is not one of them.';
+    const message =
+      'Pull requests for acme/web can target: feature/base, develop. "x" is not one of them.';
     vi.mocked(createSession).mockResolvedValue({
       error: { status: 400, code: "pit_base_not_allowed", message },
     });
-    expect(await startSessionAndSendPrompt(makeEnv(), { ...options, requestedBase: "x" })).toBeNull();
-    expect(postMessage).toHaveBeenCalledWith("xoxb-test", "C123", message, { thread_ts: "111.222" });
+    expect(
+      await startSessionAndSendPrompt(makeEnv(), { ...options, requestedBase: "x" })
+    ).toBeNull();
+    expect(postMessage).toHaveBeenCalledWith(makeEnv().SLACK_BOT_TOKEN, "C123", message, {
+      thread_ts: "111.222",
+    });
     expect(deliverPrompt).not.toHaveBeenCalled();
     expect(storeThreadSession).not.toHaveBeenCalled();
   });
@@ -683,7 +689,7 @@ describe("startSessionAndSendPrompt plan and status", () => {
 
     const result = await startSessionAndSendPrompt(env, { ...options, statusTitle: "Fix it" });
 
-    expect(order).toEqual(["plan", "status", "written", "prompt", "claim", "store"]);
+    expect(order).toEqual(["store", "plan", "status", "written", "prompt", "claim"]);
     expect(postLaunchPlan).toHaveBeenCalledWith(
       env,
       { channel: "C123", threadTs: "111.222", traceId: undefined },
@@ -758,7 +764,44 @@ describe("startSessionAndSendPrompt plan and status", () => {
       plan
     );
     expect(claimLaunchPlan).not.toHaveBeenCalled();
-    expect(storeThreadSession).not.toHaveBeenCalled();
+    expect(storeThreadSession).toHaveBeenCalledTimes(1);
+    expect(storeThreadSession).toHaveBeenCalledWith(
+      env,
+      "C123",
+      "111.222",
+      expect.objectContaining({ sessionId: "session-1" })
+    );
+    expect(vi.mocked(storeThreadSession).mock.calls[0]![3].closed).toBeUndefined();
+  });
+
+  it("stores the thread mapping once, before the prompt is sent", async () => {
+    expect(await startSessionAndSendPrompt(env, options)).not.toBeNull();
+
+    expect(storeThreadSession).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(storeThreadSession).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(deliverPrompt).mock.invocationCallOrder[0]!
+    );
+  });
+
+  it.each(["provider_not_connected", "harness_model_incompatible"] as const)(
+    "clears the thread mapping when the control plane permanently refuses the prompt (%s)",
+    async (reason) => {
+      vi.mocked(deliverPrompt).mockResolvedValue({ ok: false, reason, message: "refused" });
+
+      expect(await startSessionAndSendPrompt(env, options)).toBeNull();
+
+      expect(storeThreadSession).toHaveBeenCalledTimes(1);
+      expect(clearThreadSession).toHaveBeenCalledWith(env, "C123", "111.222");
+    }
+  );
+
+  it("keeps the thread mapping when the prompt send fails transiently", async () => {
+    vi.mocked(deliverPrompt).mockResolvedValue({ ok: false, reason: "transient" });
+
+    expect(await startSessionAndSendPrompt(env, options)).toBeNull();
+
+    expect(storeThreadSession).toHaveBeenCalledTimes(1);
+    expect(clearThreadSession).not.toHaveBeenCalled();
   });
 
   it("posts no plan and shows no status when the launch is refused before creation", async () => {

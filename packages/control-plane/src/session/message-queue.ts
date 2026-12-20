@@ -910,6 +910,12 @@ export class SessionMessageQueue {
     await this.sessionStatus.reconcileAfterExecution(false);
   }
 
+  async failBootPrompt(reason: string): Promise<void> {
+    const next = this.messageRepository.getNextPendingMessage();
+    if (!next) return;
+    await this.failPendingMessage(next.id, reason);
+  }
+
   /**
    * Fail a processing message that its sandbox can no longer complete.
    *

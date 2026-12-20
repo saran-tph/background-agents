@@ -847,3 +847,75 @@ describe("session runtime proxy routes", () => {
     });
   });
 });
+
+describe("session stop audit actor", () => {
+  const SLACK_ACTOR: Principal = {
+    kind: "service",
+    service: "slack-bot",
+    actor: {
+      provider: "slack",
+      providerUserId: "U1",
+      canonicalUserId: "user-1",
+      participantUserId: "slack:U1",
+    },
+  };
+  const TOKEN: Principal = {
+    kind: "personal-access-token",
+    userId: "user-1",
+    tokenId: "token-1",
+    grant: ["sessions.lifecycle", "sessions.read"],
+  };
+
+  async function stop(
+    principal: Principal,
+    headers: Record<string, string>,
+    detail: Record<string, string>
+  ): Promise<{ status: number; body: Record<string, unknown> | undefined }> {
+    authenticateAs(principal);
+    const bodies: Record<string, unknown>[] = [];
+    const fetch = vi.fn(async (request: Request) => {
+      bodies.push((await request.json()) as Record<string, unknown>);
+      return Response.json({ ok: true });
+    });
+    const response = await dispatch(
+      new Request("https://test.local/sessions/session-1/stop", {
+        method: "POST",
+        headers: { ...JSON_HEADERS, ...headers },
+        body: JSON.stringify(detail),
+      }),
+      createEnv(fetch)
+    );
+    return { status: response.status, body: bodies[0] };
+  }
+
+  it("records the PAT owner, not a forged actor header, for a personal access token", async () => {
+    const result = await stop(
+      TOKEN,
+      { "X-OpenInspect-Actor": "slack:FORGED" },
+      { displayName: "Forged", via: "slack" }
+    );
+
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      actor: "user-1",
+      displayName: null,
+      via: "personal-access-token",
+    });
+  });
+
+  it("records the owner of a browser user, not a forged actor header", async () => {
+    const result = await stop(USER, { "X-OpenInspect-Actor": "slack:FORGED" }, {});
+
+    expect(result.body).toMatchObject({ actor: "user-1", displayName: null, via: "web" });
+  });
+
+  it("records the asserted Slack actor when the signed slack-bot service sends it", async () => {
+    const result = await stop(
+      SLACK_ACTOR,
+      { "X-OpenInspect-Actor": "slack:U1" },
+      { displayName: "Ana", via: "slack" }
+    );
+
+    expect(result.body).toMatchObject({ actor: "slack:U1", displayName: "Ana", via: "slack" });
+  });
+});

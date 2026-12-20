@@ -373,6 +373,8 @@ export interface SandboxLifecycleConfig extends AlarmPolicyConfig, SandboxLaunch
   recordWarning?: (message: string, eventId: string) => void;
   /** Pump the message queue once a deferred connect-timeout re-drive may proceed. */
   resumeQueuedWork?: () => Promise<void>;
+  failQueuedWorkForSpawn?: (reason: string) => Promise<void>;
+  redactFailureText?: (text: string) => string;
   circuitBreaker: CircuitBreakerConfig;
   spawn: SpawnConfig;
   controlPlaneUrl: string;
@@ -1006,7 +1008,7 @@ export class SandboxLifecycleManager
         return;
       }
       await this.handleRejectedStartupAllocation(error, generation);
-      const errorMessage = error instanceof Error ? error.message : "Failed to spawn sandbox";
+      const errorMessage = this.failureText(error, "Failed to spawn sandbox");
       this.log.error("Sandbox spawn completed", {
         event: "sandbox.spawn",
         outcome: "error",
@@ -1025,26 +1027,38 @@ export class SandboxLifecycleManager
         this.failAttempt(generation, "spawning", errorMessage) || generation === null;
       if (generation === null) this.reportSandboxError(errorMessage);
       if (ownsFailure) {
-        // Only permanent errors count; a transient one is the provider's
-        // problem, not evidence that the next attempt will fail too.
-        if (error instanceof SandboxProviderError) {
-          if (error.errorType === "permanent") {
-            this.recordSpawnFailure(Date.now(), generation?.createdAt);
-            this.log.info("Circuit breaker incremented", { error_type: "permanent" });
-          } else {
-            this.log.info("Transient error, not incrementing circuit breaker", {
-              error_type: error.errorType,
-            });
-          }
+        if (error instanceof SandboxProviderError && error.errorType === "transient") {
+          this.log.info("Transient error, not incrementing circuit breaker", {
+            error_type: error.errorType,
+          });
         } else {
-          // Unknown error type - treat as permanent
           this.recordSpawnFailure(Date.now(), generation?.createdAt);
-          this.log.info("Circuit breaker incremented", { error_type: "unknown" });
+          this.log.info("Circuit breaker incremented", {
+            error_type: error instanceof SandboxProviderError ? error.errorType : "unknown",
+          });
+          await this.notifySpawnFailed(errorMessage);
         }
       }
     } finally {
       this.vmStartup.finalizeForeground(generation);
       if (this.finishStartup(startup)) await this.resumeDeferredRedrive(generation);
+    }
+  }
+
+  private failureText(error: unknown, fallback: string): string {
+    const text = error instanceof Error ? error.message : fallback;
+    return this.config.redactFailureText ? this.config.redactFailureText(text) : text;
+  }
+
+  private async notifySpawnFailed(reason: string): Promise<void> {
+    if (!this.config.failQueuedWorkForSpawn) return;
+    try {
+      await this.config.failQueuedWorkForSpawn(reason);
+    } catch (error) {
+      this.log.error("Failed to fail the work a sandbox launch was for", {
+        event: "sandbox.spawn_failure_settle_failed",
+        error: error instanceof Error ? error.message : String(error),
+      });
     }
   }
 
@@ -1351,7 +1365,7 @@ export class SandboxLifecycleManager
         return;
       }
       await this.handleRejectedStartupAllocation(error, generation);
-      const errorMessage = error instanceof Error ? error.message : "Failed to restore sandbox";
+      const errorMessage = this.failureText(error, "Failed to restore sandbox");
       this.log.error("Sandbox restore completed", {
         event: "sandbox.restore",
         outcome: "error",
@@ -1511,7 +1525,7 @@ export class SandboxLifecycleManager
         });
         return;
       }
-      const errorMessage = error instanceof Error ? error.message : "Failed to resume sandbox";
+      const errorMessage = this.failureText(error, "Failed to resume sandbox");
       this.failAttempt(generation, "connecting", errorMessage);
       if (restoringSavedState)
         this.shutdown.holdFailedRecovery(errorMessage, generation ?? undefined);

@@ -124,6 +124,7 @@ import { SessionMessageQueue } from "./message-queue";
 import { SessionBudgetService } from "./budget-service";
 import { ExecutionStopCoordinator } from "./execution-stop-coordinator";
 import { MessageFailureService } from "./message-failure-service";
+import { redactSpawnFailure } from "../sandbox/lifecycle/spawn-failure-reason";
 import { SandboxShutdownCoordinator } from "./sandbox-shutdown";
 import { SandboxShutdownRepository } from "./sandbox-shutdown-repository";
 import { SandboxArtifactEventHandler } from "./sandbox-events/artifact.handler";
@@ -146,6 +147,8 @@ import { SandboxBootstrapHandler } from "./http/handlers/sandbox-bootstrap.handl
 import { AttachmentsHandler } from "./http/handlers/attachments.handler";
 import { WsTokenHandler } from "./http/handlers/ws-token.handler";
 import { SessionLifecycleHandler } from "./http/handlers/session-lifecycle.handler";
+import { IdleSessionReconciler } from "./idle-session-reconciler";
+import { parseStopAudit, stopAuditEvent } from "./stop-audit";
 import { SessionBudgetHandler } from "./http/handlers/session-budget.handler";
 import { PullRequestHandler } from "./http/handlers/pull-request.handler";
 import { ParticipantsHandler } from "./http/handlers/participants.handler";
@@ -546,6 +549,8 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     recordWarning: (message, eventId) =>
       recordSessionWarning(eventRepository, messenger, message, eventId),
     resumeQueuedWork: () => messageQueue.processMessageQueue(),
+    failQueuedWorkForSpawn: (reason) => messageQueue.failBootPrompt(reason),
+    redactFailureText: (text) => redactSpawnFailure(text, env),
   });
   const executionStop: ExecutionStopCoordinator = new ExecutionStopCoordinator(
     log,
@@ -830,6 +835,31 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
       }),
     generateId
   );
+  const idleSessionReconciler = new IdleSessionReconciler({
+    getSession: () => sessionCoreRepository.getSession(),
+    getSandbox: () => {
+      const sandbox = sandboxRepository.getSandbox();
+      return sandbox ? { status: sandbox.status, lastHeartbeat: sandbox.last_heartbeat } : null;
+    },
+    getProcessingStartedAt: () =>
+      messageRepository.getProcessingMessageWithStartedAt()?.started_at ?? null,
+    getPendingMessageIds: () =>
+      messageRepository.listPendingMessages().map((message) => message.id),
+    getShutdownHold: () => sandboxPromptBlockReason(lifecycleManager.shutdownSnapshot()),
+    getPendingEnqueuedAt: () => {
+      const pending = messageRepository.listPendingMessagesWithCreatedAt();
+      return pending.length > 0 ? Math.max(...pending.map((message) => message.created_at)) : null;
+    },
+    stopSandbox: () => lifecycleManager.cancelSandbox(),
+    hasProcessingMessage: () => messageRepository.getProcessingMessage() !== null,
+    isSocketAttached: () => wsManager.getSandboxSocket() !== null,
+    failProcessingMessage: (reason) => messageQueue.failStuckProcessingMessage(reason),
+    failPendingMessage: (messageId, reason) => messageQueue.failPendingMessage(messageId, reason),
+    transitionToFailed: async () => {
+      await statusService.transition("failed");
+    },
+    currentStatus: () => sessionCoreRepository.getSession()?.status ?? null,
+  });
   const sessionLifecycleHandler = new SessionLifecycleHandler(
     sessionCoreRepository,
     sandboxRepository,
@@ -987,7 +1017,14 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     prompt: (request, _url, requestLog) => messagesHandler.enqueuePrompt(request, requestLog),
     promptRequest: (_request, url) => messagesHandler.lookupPromptRequest(url),
     autofix: (request, _url, requestLog) => autofixHandler.handle(request, requestLog),
-    stop: () => messagesHandler.stop(),
+    stop: async (request) => {
+      const audit = parseStopAudit(await request.json().catch(() => null));
+      if (audit) {
+        const now = Date.now();
+        eventRepository.createEvent(stopAuditEvent(audit, generateId(), now));
+      }
+      return messagesHandler.stop();
+    },
     sandboxEvent: (request) => sandboxHandler.sandboxEvent(request),
     sandboxError: (request, _url, requestLog) => sandboxHandler.sandboxError(request, requestLog),
     createMediaArtifact: (request) => sandboxHandler.createMediaArtifact(request),
@@ -1013,6 +1050,15 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     archive: () => sessionLifecycleHandler.archive(),
     unarchive: () => sessionLifecycleHandler.unarchive(),
     expireDraft: () => sessionLifecycleHandler.expireDraft(),
+    reconcileIdle: async (_request, url) => {
+      if (!sessionCoreRepository.getSession())
+        return new Response("Session not found", { status: 404 });
+      const result = await idleSessionReconciler.reconcile(
+        Date.now(),
+        url.searchParams.get("dryRun") === "1"
+      );
+      return Response.json({ outcome: result.outcome, status: result.status });
+    },
     mcpContext: (request) => mcpContext.handle(request),
     mcpClose: (request) => mcpContext.close(request),
     verifySandboxToken: (request, _url, requestLog) =>
@@ -1151,6 +1197,8 @@ interface LifecycleManagerDeps {
   recordMcpServers: NonNullable<SandboxLifecycleConfig["recordMcpServers"]>;
   recordWarning: (message: string, eventId: string) => void;
   resumeQueuedWork: () => Promise<void>;
+  failQueuedWorkForSpawn: (reason: string) => Promise<void>;
+  redactFailureText?: (text: string) => string;
   shutdown: SandboxShutdownLifecycle;
   access: SandboxAccess;
   provider: SandboxProvider;
@@ -1237,6 +1285,8 @@ function createLifecycleManager(deps: LifecycleManagerDeps): SandboxLifecycleMan
     slackAgentNotifyLookup,
     recordWarning: deps.recordWarning,
     resumeQueuedWork: deps.resumeQueuedWork,
+    failQueuedWorkForSpawn: deps.failQueuedWorkForSpawn,
+    redactFailureText: deps.redactFailureText,
   };
 
   // The image lookup exists only for providers that support prebuilt images,

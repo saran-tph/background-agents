@@ -11,11 +11,13 @@ import type { Logger } from "./logger";
 import type { BackgroundTasks } from "./platform-ports";
 import { createScheduler } from "./scheduler/factory";
 import type * as AbandonedDraftSweepModule from "./session/abandoned-draft-sweep";
+import type * as IdleSessionReconcilerModule from "./session/idle-session-reconciler";
 import {
   ABANDONED_DRAFT_SWEEP_CRON,
   AbandonedDraftSweep,
   SessionDraftExpiryClient,
 } from "./session/abandoned-draft-sweep";
+import { IDLE_SESSION_SWEEP_CRON, createIdleSessionSweep } from "./session/idle-session-reconciler";
 import type { SessionRuntimeClient } from "./session/runtime-client";
 import {
   SCHEDULED_JOBS,
@@ -45,9 +47,15 @@ vi.mock("./session/abandoned-draft-sweep", async (importOriginal) => ({
   SessionDraftExpiryClient: vi.fn(),
 }));
 
-const { schedulerTick, sweepRun } = vi.hoisted(() => ({
+vi.mock("./session/idle-session-reconciler", async (importOriginal) => ({
+  ...(await importOriginal<typeof IdleSessionReconcilerModule>()),
+  createIdleSessionSweep: vi.fn(() => ({ run: idleSweepRun })),
+}));
+
+const { schedulerTick, sweepRun, idleSweepRun } = vi.hoisted(() => ({
   schedulerTick: vi.fn(async () => ({})),
   sweepRun: vi.fn(async () => ({})),
+  idleSweepRun: vi.fn(async () => ({})),
 }));
 
 const DEPLOY_CONFIG = resolve(
@@ -94,7 +102,12 @@ describe("SCHEDULED_JOBS", () => {
     expect(new Set(crons).size).toBe(crons.length);
     expect(new Set(SCHEDULED_JOBS.map((job) => job.name)).size).toBe(crons.length);
     expect([...crons].sort()).toEqual(
-      [SCHEDULER_TICK_CRON, IMAGE_BUILD_SCHEDULER_CRON, ABANDONED_DRAFT_SWEEP_CRON].sort()
+      [
+        SCHEDULER_TICK_CRON,
+        IMAGE_BUILD_SCHEDULER_CRON,
+        ABANDONED_DRAFT_SWEEP_CRON,
+        IDLE_SESSION_SWEEP_CRON,
+      ].sort()
     );
     expect([...deployedCronTriggers()].sort()).toEqual([...crons].sort());
     for (const job of SCHEDULED_JOBS) expect(findScheduledJob(job.cron)).toBe(job);
@@ -134,5 +147,36 @@ describe("SCHEDULED_JOBS", () => {
     expect(client).toBe(vi.mocked(SessionDraftExpiryClient).mock.instances[0]);
     expect(log).toBe(deps.log);
     expect(sweepRun).toHaveBeenCalledWith(1_234_567);
+  });
+
+  it("runs the idle sweep in dry run when the enforce flag is unset", async () => {
+    const deps = fakeDeps();
+
+    await findScheduledJob(IDLE_SESSION_SWEEP_CRON)!.run(deps, 5_000);
+
+    expect(createIdleSessionSweep).toHaveBeenCalledWith(
+      expect.any(SessionIndexStore),
+      deps.sessions,
+      deps.log
+    );
+    expect(idleSweepRun).toHaveBeenCalledWith(5_000, true);
+  });
+
+  it("enforces the idle sweep only when the enforce flag is exactly true", async () => {
+    const deps = fakeDeps();
+    deps.env = { ...deps.env, IDLE_SESSION_RECONCILER_ENFORCE: "true" } as Env;
+
+    await findScheduledJob(IDLE_SESSION_SWEEP_CRON)!.run(deps, 5_000);
+
+    expect(idleSweepRun).toHaveBeenCalledWith(5_000, false);
+  });
+
+  it("ignores the retired dry-run flag, so enforcement stays off unless the enforce flag is set", async () => {
+    const deps = fakeDeps();
+    deps.env = { ...deps.env, IDLE_SESSION_RECONCILER_DRY_RUN: "false" } as unknown as Env;
+
+    await findScheduledJob(IDLE_SESSION_SWEEP_CRON)!.run(deps, 5_000);
+
+    expect(idleSweepRun).toHaveBeenCalledWith(5_000, true);
   });
 });

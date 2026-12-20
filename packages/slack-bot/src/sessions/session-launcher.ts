@@ -61,7 +61,7 @@ import { checkPublicationAccess, createSession } from "./control-plane-client";
 import { getAuthoritativeSlackSettings, type SlackSettings } from "../slack-settings";
 import { deliverPrompt } from "./prompt-delivery";
 import { setStatusReaction } from "../reactions";
-import { buildThreadSession, storeThreadSession } from "./thread-session-store";
+import { buildThreadSession, clearThreadSession, storeThreadSession } from "./thread-session-store";
 import {
   normalizeModelSelection,
   sameModelSelection,
@@ -421,6 +421,12 @@ export async function startSessionAndSendPrompt(
         .filter((n): n is string => Boolean(n))
         .join("\n") || undefined,
   });
+  await storeThreadSession(
+    env,
+    channel,
+    threadTs,
+    buildThreadSession(session.sessionId, target, model, reasoningEffort, messageTs, teamId)
+  );
   const launchThread = { channel, threadTs, traceId };
   // The plan is best effort and the prompt waits on it, so both share one
   // short budget: a plan that may have landed late is held off like any
@@ -476,6 +482,12 @@ export async function startSessionAndSendPrompt(
   if (!delivery.ok) {
     // Runs alongside the failure notice, so a slow delete cannot hold it up.
     const abandoned = abandonLaunchPlan(env, launchThread, plan);
+    if (
+      delivery.reason === "provider_not_connected" ||
+      delivery.reason === "harness_model_incompatible"
+    ) {
+      await clearThreadSession(env, channel, threadTs);
+    }
     // "no_images_delivered" already told the user nothing ran; the other
     // failures deserve an explicit retry hint against the created session.
     if (delivery.reason === "provider_not_connected") {
@@ -519,12 +531,6 @@ export async function startSessionAndSendPrompt(
     },
     plan,
     card
-  );
-  await storeThreadSession(
-    env,
-    channel,
-    threadTs,
-    buildThreadSession(session.sessionId, target, model, reasoningEffort, messageTs, teamId)
   );
   return {
     sessionId: session.sessionId,

@@ -97,6 +97,111 @@ describe("SandboxLifecycleManager", () => {
   });
 
   describe("spawnSandbox", () => {
+    it("marks the sandbox failed and hands the reason to the work the launch was for", async () => {
+      const session = createMockSession({ session_name: null });
+      const sandbox = createMockSandbox({ status: "pending" });
+      const storage = createMockStorage(session, sandbox);
+      const provider = createMockProvider({});
+      const failQueuedWorkForSpawn = vi.fn(async () => undefined);
+      const broadcaster = createMockBroadcaster();
+      const manager = createTestLifecycleManager(
+        provider,
+        storage,
+        storage,
+        broadcaster,
+        createMockWebSocketManager(false),
+        createMockAlarmScheduler(),
+        createMockIdGenerator(),
+        createUnmanagedShutdown(),
+        { ...createTestConfig(), failQueuedWorkForSpawn }
+      );
+      vi.mocked(storage.getUserEnvVars).mockRejectedValueOnce(
+        new Error("Secrets refused (staging only): repo acme/app")
+      );
+
+      await manager.spawnSandbox();
+
+      expect(provider.createSandbox).not.toHaveBeenCalled();
+      expect(storage.getSandbox()?.status).toBe("failed");
+      expect(failQueuedWorkForSpawn).toHaveBeenCalledWith(
+        "Secrets refused (staging only): repo acme/app"
+      );
+      expect(broadcaster.broadcast).toHaveBeenCalledWith({
+        type: "sandbox_error",
+        error: "Secrets refused (staging only): repo acme/app",
+      });
+    });
+
+    it("redacts a spawn error before it is broadcast or handed to the failed prompt", async () => {
+      const token = ["ghp", "b".repeat(36)].join("_");
+      const session = createMockSession({ session_name: null });
+      const sandbox = createMockSandbox({ status: "pending" });
+      const storage = createMockStorage(session, sandbox);
+      const provider = createMockProvider({});
+      const failQueuedWorkForSpawn = vi.fn(async () => undefined);
+      const broadcaster = createMockBroadcaster();
+      const manager = createTestLifecycleManager(
+        provider,
+        storage,
+        storage,
+        broadcaster,
+        createMockWebSocketManager(false),
+        createMockAlarmScheduler(),
+        createMockIdGenerator(),
+        createUnmanagedShutdown(),
+        {
+          ...createTestConfig(),
+          failQueuedWorkForSpawn,
+          redactFailureText: (text: string) => text.split(token).join("[redacted]"),
+        }
+      );
+      vi.mocked(storage.getUserEnvVars).mockRejectedValueOnce(
+        new SandboxProviderError(`provider echoed ${token}`, "permanent")
+      );
+
+      await manager.spawnSandbox();
+
+      expect(failQueuedWorkForSpawn).toHaveBeenCalledWith("provider echoed [redacted]");
+      expect(broadcaster.broadcast).toHaveBeenCalledWith({
+        type: "sandbox_error",
+        error: "provider echoed [redacted]",
+      });
+    });
+
+    it.each([
+      { errorType: "transient" as const, failsPrompt: false },
+      { errorType: "permanent" as const, failsPrompt: true },
+    ])(
+      "fails the boot prompt only for a $errorType spawn error the breaker counts",
+      async ({ errorType, failsPrompt }) => {
+        const session = createMockSession({ session_name: null });
+        const sandbox = createMockSandbox({ status: "pending" });
+        const storage = createMockStorage(session, sandbox);
+        const provider = createMockProvider({});
+        const failQueuedWorkForSpawn = vi.fn(async () => undefined);
+        const manager = createTestLifecycleManager(
+          provider,
+          storage,
+          storage,
+          createMockBroadcaster(),
+          createMockWebSocketManager(false),
+          createMockAlarmScheduler(),
+          createMockIdGenerator(),
+          createUnmanagedShutdown(),
+          { ...createTestConfig(), failQueuedWorkForSpawn }
+        );
+        vi.mocked(storage.getUserEnvVars).mockRejectedValueOnce(
+          new SandboxProviderError("provider said no", errorType)
+        );
+
+        await manager.spawnSandbox();
+
+        expect(storage.getSandbox()?.status).toBe("failed");
+        if (failsPrompt) expect(failQueuedWorkForSpawn).toHaveBeenCalledWith("provider said no");
+        else expect(failQueuedWorkForSpawn).not.toHaveBeenCalled();
+      }
+    );
+
     it.each([
       ["spawn", "public-session-name"],
       ["restore", null],

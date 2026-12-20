@@ -26,6 +26,7 @@ import {
   AbandonedDraftSweep,
   SessionDraftExpiryClient,
 } from "./session/abandoned-draft-sweep";
+import { createIdleSessionSweep, IDLE_SESSION_SWEEP_CRON } from "./session/idle-session-reconciler";
 import type { SessionRuntimeClient } from "./session/runtime-client";
 import type { Env } from "./types";
 
@@ -69,6 +70,16 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
     cron: IMAGE_BUILD_SCHEDULER_CRON,
     async run({ env, db, correlation }) {
       await runImageBuildScheduler(env, db, correlation);
+    },
+  },
+  {
+    name: "idle_session_sweep",
+    cron: IDLE_SESSION_SWEEP_CRON,
+    async run({ env, db, sessions, log }, nowMs) {
+      await createIdleSessionSweep(new SessionIndexStore(db), sessions, log).run(
+        nowMs,
+        env.IDLE_SESSION_RECONCILER_ENFORCE !== "true"
+      );
     },
   },
   {

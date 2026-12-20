@@ -13,6 +13,8 @@ import {
   sessionSnapshotSchema,
 } from "@open-inspect/shared/types/server-messages";
 import { z } from "zod";
+import { ACTOR_HEADER } from "@open-inspect/shared/service-auth";
+import { createLogger } from "../logger";
 import { UserStore } from "../db/user-store";
 import { SessionIndexStore } from "../db/session-index";
 import { checkSessionAccess, type SessionCapabilities } from "@open-inspect/shared";
@@ -86,6 +88,60 @@ function simpleProxy(config: SimpleProxyConfig): ProxyHandler {
 
     return response;
   };
+}
+
+const STOP_AUDIT_BODY_MAX_BYTES = 1024;
+
+const stopAuditBodySchema = z.object({
+  displayName: z.string().max(200).optional(),
+  via: z.string().max(64).optional(),
+});
+
+async function handleSessionStop(
+  request: Request,
+  _env: Env,
+  params: SessionParams,
+  ctx: SessionRouteContext
+): Promise<Response> {
+  const principal = ctx.principal;
+  const raw = await readBodyCapped(request.body, STOP_AUDIT_BODY_MAX_BYTES);
+  const parsed =
+    raw && raw.byteLength > 0
+      ? stopAuditBodySchema.safeParse(safeJsonParse(new TextDecoder().decode(raw)))
+      : null;
+  const detail = parsed?.success ? parsed.data : {};
+  const audit =
+    principal?.kind === "service"
+      ? {
+          actor: request.headers.get(ACTOR_HEADER),
+          displayName: detail.displayName ?? null,
+          via: detail.via ?? null,
+        }
+      : {
+          actor: principal && "userId" in principal ? principal.userId : null,
+          displayName: null,
+          via: principal?.kind === "personal-access-token" ? "personal-access-token" : "web",
+        };
+  const response = await ctx.sessionRuntime.fetch(params.id, SessionInternalPaths.stop, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(audit),
+  });
+  createLogger("session-stop").info("session.stop_requested", {
+    session_id: params.id,
+    actor: audit.actor,
+    via: audit.via,
+    outcome: response.status,
+  });
+  return response;
+}
+
+function safeJsonParse(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
 }
 
 async function handleSandboxError(
@@ -399,11 +455,7 @@ sessionRuntimeProxyRoutes.post(
     }),
     personalAccessTokens: "accept",
   }),
-  (c) =>
-    dispatchSession(
-      c,
-      simpleProxy({ internalPath: SessionInternalPaths.stop, runtimeMethod: "POST" })
-    )
+  (c) => dispatchSession(c, handleSessionStop)
 );
 sessionRuntimeProxyRoutes.post(
   "/sessions/:id/sandbox-error",

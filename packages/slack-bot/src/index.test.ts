@@ -819,7 +819,9 @@ describe("POST /events", () => {
     const threadMappingWrite = (
       env.SLACK_KV as unknown as { put: ReturnType<typeof vi.fn> }
     ).put.mock.calls.find(([key]) => key === "thread:C123:111.222");
-    expect(threadMappingWrite).toBeUndefined();
+    expect(threadMappingWrite).toBeDefined();
+    expect(JSON.parse(String(threadMappingWrite![1]))).toMatchObject({ sessionId: "session-1" });
+    expect(JSON.parse(String(threadMappingWrite![1])).closed).toBeUndefined();
 
     slackFetch.mockRestore();
   });
