@@ -36,6 +36,7 @@ from sandbox_runtime.credentials.provider_credential_client import (
     RuntimeCredentialDenied,
     RuntimeCredentialUnavailable,
 )
+from sandbox_runtime.event_size import MAX_EVENT_BYTES, event_size_bytes
 from sandbox_runtime.harness import AgentHarness, HarnessPrompt, HarnessStartError, PromptLimits
 from sandbox_runtime.harness.claude import (
     MAX_STDOUT_MESSAGE_BYTES,
@@ -599,6 +600,8 @@ class TestTranslation:
         assert outcome.success is True and outcome.message_cost_usd == pytest.approx(0.3)
         assert [e["content"] for e in events if e["type"] == "token"] == ["real answer"]
         assert [e for e in events if e["type"] == "tool_call"] == []
+        final_token = [e for e in events if e["type"] == "token"][-1]
+        assert final_token.get("finalContent") is None
         finishes = [e for e in events if e["type"] == "step_finish"]
         assert len(finishes) == 1
         assert finishes[0]["messageId"] == "m1"
@@ -763,6 +766,156 @@ class TestTranslation:
         assert outcome.success is True and outcome.message_cost_usd == pytest.approx(0.2)
         assert len(events) == 1 and events[0]["type"] == "step_finish"
         assert "tokens" not in events[0]
+
+
+class TestFinalContent:
+    @pytest.mark.asyncio
+    async def test_multi_message_turn_carries_only_the_last_message_as_final_content(
+        self, tmp_path: Path
+    ) -> None:
+        model = "claude-sonnet-4-6"
+        turn = [
+            _stream("message_start", message={"id": "msg_1"}),
+            _text_delta("Narration one."),
+            AssistantMessage(
+                content=[
+                    TextBlock("Narration one."),
+                    ToolUseBlock(id="tu_1", name="Bash", input={"command": "ls"}),
+                ],
+                model=model,
+                message_id="msg_1",
+            ),
+            UserMessage(content=[ToolResultBlock(tool_use_id="tu_1", content="a.txt")]),
+            _stream("message_start", message={"id": "msg_2"}),
+            _text_delta("Narration two."),
+            AssistantMessage(
+                content=[
+                    TextBlock("Narration two."),
+                    ToolUseBlock(id="tu_2", name="Bash", input={"command": "pwd"}),
+                ],
+                model=model,
+                message_id="msg_2",
+            ),
+            UserMessage(content=[ToolResultBlock(tool_use_id="tu_2", content="/work")]),
+            _stream("message_start", message={"id": "msg_3"}),
+            _text_delta("Final answer."),
+            AssistantMessage(content=[TextBlock("Final answer.")], model=model, message_id="msg_3"),
+            _result(0.1),
+        ]
+        h = Harness(tmp_path, turns=[turn])
+        await h.harness.open()
+        await h.harness.create_session()
+        events, _ = await _run(h.harness)
+
+        last = [e for e in events if e["type"] == "token"][-1]
+        assert last["content"] == "Narration one.\n\nNarration two.\n\nFinal answer."
+        assert last["finalContent"] == "Final answer."
+
+    @pytest.mark.asyncio
+    async def test_single_message_turn_omits_final_content(self, tmp_path: Path) -> None:
+        turn = [
+            _stream("message_start", message={"id": "msg_1"}),
+            _text_delta("Only."),
+            AssistantMessage(
+                content=[TextBlock("Only.")], model="claude-sonnet-4-6", message_id="msg_1"
+            ),
+            _result(0.1),
+        ]
+        h = Harness(tmp_path, turns=[turn])
+        await h.harness.open()
+        await h.harness.create_session()
+        events, _ = await _run(h.harness)
+
+        last = [e for e in events if e["type"] == "token"][-1]
+        assert last["content"] == "Only."
+        assert "finalContent" not in last
+
+    @pytest.mark.asyncio
+    async def test_large_single_message_token_keeps_its_size(self, tmp_path: Path) -> None:
+        big = "a" * 999_000
+        turn = [
+            _stream("message_start", message={"id": "msg_1"}),
+            _text_delta(big),
+            AssistantMessage(
+                content=[TextBlock(big)], model="claude-sonnet-4-6", message_id="msg_1"
+            ),
+            _result(0.1),
+        ]
+        h = Harness(tmp_path, turns=[turn])
+        await h.harness.open()
+        await h.harness.create_session()
+        events, _ = await _run(h.harness)
+
+        last = [e for e in events if e["type"] == "token"][-1]
+        assert set(last) == {"type", "content", "messageId"}
+        assert event_size_bytes(last) < MAX_EVENT_BYTES
+
+    @pytest.mark.asyncio
+    async def test_empty_last_message_is_skipped_for_final_content(self, tmp_path: Path) -> None:
+        model = "claude-sonnet-4-6"
+        turn = [
+            _stream("message_start", message={"id": "msg_1"}),
+            _text_delta("Narration one."),
+            AssistantMessage(
+                content=[
+                    TextBlock("Narration one."),
+                    ToolUseBlock(id="tu_1", name="Bash", input={"command": "ls"}),
+                ],
+                model=model,
+                message_id="msg_1",
+            ),
+            UserMessage(content=[ToolResultBlock(tool_use_id="tu_1", content="a.txt")]),
+            _stream("message_start", message={"id": "msg_2"}),
+            _text_delta("Final answer."),
+            AssistantMessage(content=[TextBlock("Final answer.")], model=model, message_id="msg_2"),
+            _stream("message_start", message={"id": "msg_3"}),
+            AssistantMessage(
+                content=[ToolUseBlock(id="tu_2", name="Bash", input={"command": "pwd"})],
+                model=model,
+                message_id="msg_3",
+            ),
+            UserMessage(content=[ToolResultBlock(tool_use_id="tu_2", content="/work")]),
+            _result(0.1),
+        ]
+        h = Harness(tmp_path, turns=[turn])
+        await h.harness.open()
+        await h.harness.create_session()
+        events, _ = await _run(h.harness)
+
+        last = [e for e in events if e["type"] == "token"][-1]
+        assert last["finalContent"] == "Final answer."
+
+    @pytest.mark.asyncio
+    async def test_long_final_content_is_capped_at_a_paragraph_boundary(
+        self, tmp_path: Path
+    ) -> None:
+        model = "claude-sonnet-4-6"
+        long_final = ("p" * 1000 + "\n\n") * 100
+        turn = [
+            _stream("message_start", message={"id": "msg_1"}),
+            _text_delta("Narration."),
+            AssistantMessage(
+                content=[
+                    TextBlock("Narration."),
+                    ToolUseBlock(id="tu_1", name="Bash", input={"command": "ls"}),
+                ],
+                model=model,
+                message_id="msg_1",
+            ),
+            UserMessage(content=[ToolResultBlock(tool_use_id="tu_1", content="a.txt")]),
+            _stream("message_start", message={"id": "msg_2"}),
+            _text_delta(long_final),
+            AssistantMessage(content=[TextBlock(long_final)], model=model, message_id="msg_2"),
+            _result(0.1),
+        ]
+        h = Harness(tmp_path, turns=[turn])
+        await h.harness.open()
+        await h.harness.create_session()
+        events, _ = await _run(h.harness)
+
+        last = [e for e in events if e["type"] == "token"][-1]
+        assert len(last["finalContent"]) <= 64 * 1024
+        assert last["finalContent"].endswith("p" * 1000)
 
 
 class TestCostBaseline:

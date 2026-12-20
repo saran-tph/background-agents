@@ -948,3 +948,112 @@ describe("reply text is the final assistant message", () => {
     expect(response.textContent).toBe("Only text.");
   });
 });
+
+describe("final message from the token event's finalContent", () => {
+  const narration = [
+    "Adding the two aggregations to rows.ts, with tests, then wiring them through the fake API.",
+    "Next, the fake API function and a bar chart component.",
+  ];
+  const final = "The changes are uncommitted on feature/pilot.\n\nChanged files: src/lib/rows.ts.";
+  const token = (id: string, data: Record<string, unknown>, createdAt: number): EventResponse =>
+    ({ id, type: "token", data, messageId: "m1", createdAt }) as EventResponse;
+  const tool = (id: string, createdAt: number): EventResponse =>
+    ({
+      id,
+      type: "tool_call",
+      data: { tool: "Bash", args: { command: "npm test" } },
+      messageId: "m1",
+      createdAt,
+    }) as EventResponse;
+
+  it("returns only the final message when one token follows 30 tool calls", () => {
+    const tools = Array.from({ length: 30 }, (_, index) => tool(`c${index}`, index + 1));
+    const response = buildAgentResponseFromEvents([
+      ...tools,
+      token(
+        "t1",
+        { content: [...narration, final].join("\n\n"), finalContent: final, messageCount: 3 },
+        100
+      ),
+    ]);
+    expect(response.finalText).toBe(final);
+    expect(response.textContent).toBe([...narration, final].join("\n\n"));
+  });
+
+  it("uses the finalContent of the last token even when earlier tokens carry other text", () => {
+    const response = buildAgentResponseFromEvents([
+      token("t1", { content: narration[0] }, 10),
+      tool("c1", 20),
+      token("t2", { content: `${narration[0]}\n\n${final}`, finalContent: final }, 30),
+    ]);
+    expect(response.finalText).toBe(final);
+  });
+
+  it("falls back to the narration heuristic when the token has no finalContent", () => {
+    const response = buildAgentResponseFromEvents([
+      token("t1", { content: "Looking." }, 10),
+      tool("c1", 20),
+      token("t2", { content: "Looking.\n\nPR #1 is ready." }, 30),
+    ]);
+    expect(response.finalText).toBe("PR #1 is ready.");
+  });
+
+  it("falls back to the heuristic when finalContent is empty", () => {
+    const response = buildAgentResponseFromEvents([
+      token("t1", { content: "Looking." }, 10),
+      tool("c1", 20),
+      token("t2", { content: "Looking.\n\nPR #1 is ready.", finalContent: "" }, 30),
+    ]);
+    expect(response.finalText).toBe("PR #1 is ready.");
+  });
+});
+
+describe("final message when the turn ends on a tool call or loses its final token", () => {
+  const token = (id: string, data: Record<string, unknown>, createdAt: number): EventResponse =>
+    ({ id, type: "token", data, messageId: "m1", createdAt }) as EventResponse;
+  const tool = (id: string, createdAt: number): EventResponse =>
+    ({
+      id,
+      type: "tool_call",
+      data: { tool: "Bash", args: { command: "npm test" } },
+      messageId: "m1",
+      createdAt,
+    }) as EventResponse;
+
+  it("uses the last paragraph of finalContent when the turn ends on a tool call", () => {
+    const text = "Checking the diff.\n\nRunning the suite now.";
+    const response = buildAgentResponseFromEvents([
+      token("t1", { content: text, finalContent: text }, 10),
+      tool("c1", 20),
+    ]);
+    expect(response.finalText).toBe("Running the suite now.");
+  });
+
+  it("uses the whole finalContent when text follows the last tool call", () => {
+    const text = "Done.\n\nPR #1 is ready.";
+    const response = buildAgentResponseFromEvents([
+      tool("c1", 5),
+      token("t1", { content: text, finalContent: text }, 10),
+    ]);
+    expect(response.finalText).toBe(text);
+  });
+
+  it("is empty when the final token was dropped as oversized, not a stale earlier reply", () => {
+    const response = buildAgentResponseFromEvents([
+      token("t1", { content: "Stale reply.", finalContent: "Stale reply." }, 10),
+      tool("c1", 20),
+      {
+        id: "e1",
+        type: "execution_complete",
+        data: {
+          success: false,
+          error:
+            "The agent's response exceeded the event size limit and was not delivered in full.",
+        },
+        messageId: "m1",
+        createdAt: 30,
+      } as EventResponse,
+    ]);
+    expect(response.finalText).toBe("");
+  });
+});

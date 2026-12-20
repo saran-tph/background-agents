@@ -175,6 +175,9 @@ class ClaudeTurnState:
     def turn_text(self) -> str:
         return "\n\n".join(entry.text for entry in self.texts if entry.text)
 
+    def final_text(self) -> str:
+        return next((entry.text for entry in reversed(self.texts) if entry.text), "")
+
     def entry_for(self, message_id: str | None) -> _MessageText:
         for entry in self.texts:
             if entry.message_id == message_id and message_id is not None:
@@ -185,6 +188,19 @@ class ClaudeTurnState:
         entry = _MessageText(message_id)
         self.texts.append(entry)
         return entry
+
+
+FINAL_CONTENT_MAX_CHARS = 64 * 1024
+
+
+def _bounded_final_text(text: str) -> str:
+    if len(text) <= FINAL_CONTENT_MAX_CHARS:
+        return text
+    head = text[:FINAL_CONTENT_MAX_CHARS]
+    paragraph_break = head.rfind("\n\n")
+    if paragraph_break > FINAL_CONTENT_MAX_CHARS // 2:
+        head = head[:paragraph_break]
+    return head
 
 
 def _injected_origin(origin: MessageOrigin | None) -> MessageOrigin | None:
@@ -606,7 +622,11 @@ class ClaudeTranslator:
         if not content or content == state.last_token_content:
             return []
         state.last_token_content = content
-        return [{"type": "token", "content": content, "messageId": state.message_id}]
+        event: BridgeEvent = {"type": "token", "content": content, "messageId": state.message_id}
+        final = state.final_text()
+        if final and final != content:
+            event["finalContent"] = _bounded_final_text(final)
+        return [event]
 
     def _tool_event(
         self,

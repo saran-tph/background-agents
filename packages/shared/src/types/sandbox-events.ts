@@ -140,6 +140,7 @@ const nonArtifactSandboxEventSchemas = [
   messageSandboxEventBaseSchema.extend({
     type: z.literal("token"),
     content: z.string(),
+    finalContent: z.string().optional(),
     partId: z.string().min(1).optional(),
   }),
   messageSandboxEventBaseSchema.extend({

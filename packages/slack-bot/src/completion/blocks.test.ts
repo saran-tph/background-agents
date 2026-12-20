@@ -260,6 +260,15 @@ describe("response block", () => {
     expect(ctaText(blocks)).toContain("<https://inspect.example.com/session/sess-1|View session>");
   });
 
+  it("cuts an over-cap reply at a paragraph boundary before a line boundary", () => {
+    const first = `${"Opening paragraph. ".repeat(35).trim()}`;
+    const second = Array.from({ length: 40 }, (_, i) => `second line ${i} of the answer`).join(
+      "\n"
+    );
+    const [response] = markdownBlocks(build(`${first}\n\n${second}`));
+    expect(response.text).toBe(`${first}\n\n_Full output in the session._`);
+  });
+
   it("keeps a reply within the cap whole, with no note", () => {
     const text = "x".repeat(FINAL_REPLY_MAX_CHARS);
     expect(build(text)[0]).toEqual({ type: "markdown", text });

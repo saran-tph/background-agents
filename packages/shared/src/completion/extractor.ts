@@ -302,6 +302,24 @@ function lastParagraph(text: string): string {
   );
 }
 
+const TEXT_UNDELIVERED_ERROR_PREFIX = "The agent's response exceeded the event size limit";
+
+function resolveFinalText(
+  chronologicalEvents: EventResponse[],
+  lastToken: EventResponse | undefined,
+  errorMessage: string | undefined
+): string {
+  if (errorMessage?.startsWith(TEXT_UNDELIVERED_ERROR_PREFIX)) return "";
+  const finalContent = lastToken?.data.finalContent;
+  if (typeof finalContent !== "string" || !finalContent.trim()) {
+    return finalAssistantText(chronologicalEvents);
+  }
+  const lastOutput = chronologicalEvents
+    .filter((event) => event.type === "token" || event.type === "tool_call")
+    .at(-1);
+  return lastOutput?.type === "tool_call" ? lastParagraph(finalContent) : finalContent;
+}
+
 function finalAssistantText(chronologicalEvents: EventResponse[]): string {
   let lastToolIndex = -1;
   let narrated = "";
@@ -337,7 +355,6 @@ export function buildAgentResponseFromEvents(
 
   const lastToken = chronologicalEvents.filter((event) => event.type === "token").at(-1);
   const textContent = lastToken ? String(lastToken.data.content ?? "") : "";
-  const finalText = finalAssistantText(chronologicalEvents);
 
   const toolCalls: ToolCallSummary[] = chronologicalEvents
     .filter((event) => event.type === "tool_call")
@@ -376,6 +393,8 @@ export function buildAgentResponseFromEvents(
   const errorMessage =
     (completionEvent?.data.error != null ? String(completionEvent.data.error) : undefined) ??
     (errorEvent?.data.error != null ? String(errorEvent.data.error) : undefined);
+
+  const finalText = resolveFinalText(chronologicalEvents, lastToken, errorMessage);
 
   const successValue = completionEvent?.data.success;
   const success =

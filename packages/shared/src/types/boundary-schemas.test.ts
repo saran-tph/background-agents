@@ -688,6 +688,19 @@ describe("boundary schemas", () => {
       expect(result.success).toBe(true);
     });
 
+    it("keeps finalContent on a token event", () => {
+      const result = sandboxEventSchema.safeParse({
+        type: "token",
+        content: "Narration.\n\nFinal.",
+        finalContent: "Final.",
+        messageId: "message-1",
+        sandboxId: "sandbox-1",
+        timestamp: 123,
+      });
+
+      expect(result.success && result.data).toMatchObject({ finalContent: "Final." });
+    });
+
     it("preserves task activity correlation fields", () => {
       const taskResult = sandboxEventSchema.safeParse({
         type: "tool_call",

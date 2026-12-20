@@ -73,8 +73,14 @@ function buildResponseBlock(text: string): SlackMarkdownBlock | null {
 function cutAtSafeBoundary(text: string, limit: number): string {
   let head = text.slice(0, limit);
   if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
+  const paragraphBreak = head.lastIndexOf("\n\n");
   const lineBreak = head.lastIndexOf("\n");
-  const boundary = lineBreak > limit / 2 ? lineBreak : head.lastIndexOf(" ");
+  const boundary =
+    paragraphBreak > limit / 2
+      ? paragraphBreak
+      : lineBreak > limit / 2
+        ? lineBreak
+        : head.lastIndexOf(" ");
   if (boundary > limit / 2) head = head.slice(0, boundary);
   const linkTarget = head.lastIndexOf("](");
   if (linkTarget !== -1 && head.indexOf(")", linkTarget) === -1) {
