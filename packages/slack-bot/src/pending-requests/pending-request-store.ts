@@ -57,6 +57,7 @@ const pendingRequestDataSchema = z.object({
   turnPlan: resolvedTurnPlanSchema.optional(),
   /** Classifier provenance retained until the user resolves clarification. */
   classification: classificationSchema.optional(),
+  requestedBase: z.string().min(1).max(100).optional(),
 });
 
 const pendingRequestSchema = pendingRequestDataSchema.extend({

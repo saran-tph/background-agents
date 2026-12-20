@@ -70,6 +70,7 @@ import {
   getTargetCatalogNotice,
 } from "../target-clarification";
 import { withTicketNote } from "../pit-ticket-refs";
+import { parseRequestedBase } from "../pit-base-request";
 import { targetId } from "../targets";
 import type { BackgroundTaskScheduler, Env, ThreadSession } from "../types";
 import { resolveSlackActorIdentity, type SlackActorIdentity } from "../user-identity";
@@ -478,6 +479,19 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     return refused();
   }
 
+  const requestedBase = parseRequestedBase(messageText);
+  if (requestedBase.kind === "many") {
+    const named = requestedBase.branches.map((b) => `\`${escapeMrkdwnText(b)}\``).join(", ");
+    await postMessage(
+      env.SLACK_BOT_TOKEN,
+      channel,
+      `I found more than one target branch in your message (${named}). Mention me again and name exactly one, for example \`base: ${escapeMrkdwnText(requestedBase.branches[0] ?? "")}\`.`,
+      { thread_ts: threadTs || ts }
+    );
+    return;
+  }
+  const requestedBaseName = requestedBase.kind === "one" ? requestedBase.branch : undefined;
+
   // From here the request launches a new session. The launch shows the status
   // once its plan is posted, and takes it back if no turn starts.
   const binding = await resolveChannelBinding(env, channel, threadTs || ts, traceId);
@@ -575,6 +589,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
       // re-fetched from Slack when the user resolves the clarification.
       sourceMessage: images.length > 0 ? { ts, threadTs } : undefined,
       launchPlan,
+      requestedBase: requestedBaseName,
       classification: {
         targetId: result.target ? targetId(result.target) : undefined,
         confidence: result.confidence,
@@ -628,6 +643,7 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     imageOnly,
     launchPlan,
     launchSettings,
+    requestedBase: requestedBaseName,
     startingStatus,
     statusTitle: content.title,
     traceId,

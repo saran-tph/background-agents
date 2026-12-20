@@ -49,6 +49,8 @@ import {
 } from "../model-provider-accounts/provider-selections";
 import { getModelProviderId } from "@open-inspect/shared/models";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
+import { resolvePitSessionBase } from "../pit/base-policy";
+import { parsePitPolicy } from "../pit/policy";
 import { authorizeEnvironmentTarget, authorizeSessionTarget } from "./session-target-authorization";
 import { resolveCreationOwnerTeam, teamRequiredResponse } from "./team-ownership";
 import {
@@ -477,9 +479,14 @@ export async function handleCreateSession(
     return error("Failed to create session", 500);
   }
 
+  const resolvedBase =
+    repoOwner && repoName
+      ? resolvePitSessionBase(parsePitPolicy(env.PIT_POLICY), `${repoOwner}/${repoName}`, body.branch, input.githubReview === true)
+      : null;
   const result: CreateSessionResponse = {
     sessionId,
     status: "created",
+    ...(resolvedBase?.ok && resolvedBase.branch ? { baseBranch: resolvedBase.branch } : {}),
   };
 
   return json(result, 201);

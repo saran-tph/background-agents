@@ -19,7 +19,6 @@ import {
   preparePromptImageAttachments,
   type SlackImageAttachment,
 } from "../attachments";
-import { getUserRepoBranchPreference } from "../branch-preferences";
 import {
   buildSessionCard,
   withSoloThreadHint,
@@ -31,7 +30,7 @@ import {
   type StartingStatus,
 } from "../messages/blocks";
 import { formatChannelContext, formatThreadContext } from "../messages/context";
-import { branchPreferenceRepo, targetLabel, type SlackSessionTarget } from "../targets";
+import { targetLabel, type SlackSessionTarget } from "../targets";
 import { createLogger } from "../logger";
 import {
   abandonLaunchPlan,
@@ -138,6 +137,7 @@ export interface StartSessionOptions {
   imageOnly?: boolean;
   launchPlan?: SessionLaunchPlan;
   launchSettings?: SlackLaunchSettings;
+  requestedBase?: string;
   /**
    * Shown once the session's plan is in the thread, so Slack's stop button
    * never shows alone. The caller clears it when the launch returns null.
@@ -182,6 +182,7 @@ export async function startSessionAndSendPrompt(
     startingStatus,
     statusTitle,
     traceId,
+    requestedBase,
   } = options;
   // Download image bytes before creating the session: an image-only request
   // whose images are all lost must never create a session it will not prompt.
@@ -307,12 +308,7 @@ export async function startSessionAndSendPrompt(
     );
     return null;
   }
-  const preferenceRepo = branchPreferenceRepo(target);
-  let branch: string | undefined;
-  if (preferenceRepo) {
-    const repoBranch = await getUserRepoBranchPreference(env, actor.userId, preferenceRepo.id);
-    branch = repoBranch ?? userPrefs.branch;
-  }
+  const branch = requestedBase;
 
   const session = await createSession(env, {
     target,
@@ -353,6 +349,8 @@ export async function startSessionAndSendPrompt(
     ) {
       // The control plane names the provider or connection and where to fix it.
       message = escapeMrkdwnText(failure.message);
+    } else if (failure?.code === "pit_base_not_allowed" && failure.message) {
+      message = escapeMrkdwnText(failure.message);
     }
     await postMessage(env.SLACK_BOT_TOKEN, channel, message, { thread_ts: threadTs });
     return null;
@@ -362,13 +360,16 @@ export async function startSessionAndSendPrompt(
   // neither end before its status is written nor make a tool call before its
   // plan exists. A session the channel is not confirmed to see gets no plan;
   // its tool-call updates are checked the same way.
+  const baseNotice = session.baseBranch
+    ? `PRs from this session target \`${escapeMrkdwnText(session.baseBranch)}\``
+    : undefined;
   const card = buildSessionCard({
     sessionId: session.sessionId,
     webAppUrl: env.WEB_APP_URL,
-    sessionDefaultsNotice: formatSessionDefaultsNotice({
-      sessionDefaults,
-      differsFromUserDefaults,
-    }),
+    sessionDefaultsNotice:
+      [formatSessionDefaultsNotice({ sessionDefaults, differsFromUserDefaults }), baseNotice]
+        .filter((n): n is string => Boolean(n))
+        .join("\n") || undefined,
   });
   const launchThread = { channel, threadTs, traceId };
   // The plan is best effort and the prompt waits on it, so both share one

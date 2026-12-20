@@ -185,11 +185,29 @@ describe("startSessionAndSendPrompt team boundaries", () => {
     expect(storeThreadSession).not.toHaveBeenCalled();
   });
 
+  it("posts the control plane's allowed-list message for a refused base and starts nothing", async () => {
+    const message = 'Pull requests for acme/web can target: feature/base, develop. "x" is not one of them.';
+    vi.mocked(createSession).mockResolvedValue({
+      error: { status: 400, code: "pit_base_not_allowed", message },
+    });
+    expect(await startSessionAndSendPrompt(makeEnv(), { ...options, requestedBase: "x" })).toBeNull();
+    expect(postMessage).toHaveBeenCalledWith("xoxb-test", "C123", message, { thread_ts: "111.222" });
+    expect(deliverPrompt).not.toHaveBeenCalled();
+    expect(storeThreadSession).not.toHaveBeenCalled();
+  });
+
+  it("sends the requester's named base as branch and never a stored preference", async () => {
+    const env = makeEnv();
+    await startSessionAndSendPrompt(env, { ...options, requestedBase: "develop" });
+    expect(createSession).toHaveBeenCalledWith(env, expect.objectContaining({ branch: "develop" }));
+    expect(getUserRepoBranchPreference).not.toHaveBeenCalled();
+  });
+
   it.each([
     {
       target: repositoryTarget,
       teamId: "team-a",
-      branch: "repo-override-branch",
+      branch: undefined,
       repoId: "acme/app",
       repoFullName: "acme/app",
     },
@@ -212,7 +230,7 @@ describe("startSessionAndSendPrompt team boundaries", () => {
         env,
         expect.objectContaining({ target, teamId, branch })
       );
-      if (target.kind === "none") expect(getUserRepoBranchPreference).not.toHaveBeenCalled();
+      expect(getUserRepoBranchPreference).not.toHaveBeenCalled();
       expect(deliverPrompt).toHaveBeenCalledWith(
         env,
         expect.objectContaining({

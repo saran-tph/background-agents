@@ -73,7 +73,7 @@ export function createPromptModelCheck(
     } catch (error) {
       if (error instanceof HarnessAdmissionError) {
         return promptModelRefusal({
-          code: error.code ?? "model",
+          code: error.code === "provider_not_connected" ? error.code : "model",
           message: error.message,
           provider: error.provider,
         });

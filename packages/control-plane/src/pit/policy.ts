@@ -26,6 +26,7 @@ export const PIT_SANDBOX_TOKEN_PERMISSIONS = {
 } as const;
 
 const PIT_BRANCH_RE = /^pit\/[a-z0-9]+(?:-[a-z0-9]+)*-[a-z0-9]{6}$/;
+import { PIT_DEFAULT_NEVER_TARGET, pitLabel } from "./base-policy.js";
 
 const ATTRIBUTION_LINE: readonly RegExp[] = [
   /^[\s>*-]*co-authored-by\s*:/i,
@@ -44,10 +45,18 @@ export function parsePitPolicy(raw: string | undefined): PitPolicy | null {
   for (const [slug, value] of Object.entries(reposRaw as Record<string, unknown>)) {
     const entry = value as Partial<PitRepoPolicy> | null;
     const branches = entry?.protectedBranches;
+    const isStrings = (v: unknown): v is string[] => Array.isArray(v) && v.every((b) => typeof b === "string");
+    if (typeof entry?.baseBranch !== "string" || !isStrings(branches)) {
+      throw new Error(`PIT_POLICY repo ${slug} is malformed`);
+    }
+    const allowed = entry.allowedBaseBranches ?? [entry.baseBranch];
+    const never = entry.neverTargetBranches ?? [...PIT_DEFAULT_NEVER_TARGET];
+    const neverSet = new Set(isStrings(never) ? never.map((b) => b.toLowerCase()) : []);
     if (
-      typeof entry?.baseBranch !== "string" ||
-      !Array.isArray(branches) ||
-      !branches.every((b) => typeof b === "string")
+      !isStrings(allowed) ||
+      !isStrings(never) ||
+      !allowed.includes(entry.baseBranch) ||
+      allowed.some((b) => neverSet.has(b.toLowerCase()))
     ) {
       throw new Error(`PIT_POLICY repo ${slug} is malformed`);
     }
@@ -65,6 +74,8 @@ export function parsePitPolicy(raw: string | undefined): PitPolicy | null {
     }
     repos[slug.toLowerCase()] = {
       baseBranch: entry.baseBranch,
+      allowedBaseBranches: allowed,
+      neverTargetBranches: never,
       protectedBranches: branches,
       ...(staging ? { staging } : {}),
     };
@@ -107,14 +118,13 @@ export function checkPitBase(
   if (policy === null) return null;
   const repo = policy.repos[repoSlug.toLowerCase()];
   if (!repo) return `Pull request refused: ${repoSlug} is not managed by Pit`;
-  if (baseBranch === undefined || baseBranch === "") {
-    return `Pull request refused: no base branch; ${repoSlug} only accepts ${repo.baseBranch}`;
+  const base = baseBranch === undefined || baseBranch === "" ? repo.baseBranch : baseBranch;
+  const allowed = repo.allowedBaseBranches.join(", ");
+  if (repo.neverTargetBranches.some((b) => b.toLowerCase() === base.toLowerCase())) {
+    return `Pull request refused: base ${pitLabel(base)} is never a pull request target; ${repoSlug} accepts: ${allowed}`;
   }
-  if (repo.protectedBranches.includes(baseBranch)) {
-    return `Pull request refused: base ${baseBranch} is protected; ${repoSlug} only accepts ${repo.baseBranch}`;
-  }
-  if (baseBranch !== repo.baseBranch) {
-    return `Pull request refused: base ${baseBranch} is not ${repo.baseBranch}, the only allowed base for ${repoSlug}`;
+  if (!repo.allowedBaseBranches.includes(base)) {
+    return `Pull request refused: base ${pitLabel(base)} is not allowed for ${repoSlug}; allowed: ${allowed}`;
   }
   return null;
 }
@@ -124,12 +134,12 @@ export function checkPitPushBranch(policy: PitPolicy | null, repoSlug: string, r
   const repo = policy.repos[repoSlug.toLowerCase()];
   if (!repo) return `Push refused: ${repoSlug} is not managed by Pit`;
   const branch = ref.replace(/^refs\/heads\//, "");
-  const reserved = [...repo.protectedBranches, repo.baseBranch].map((b) => b.toLowerCase());
+  const reserved = [...repo.protectedBranches, ...repo.neverTargetBranches, repo.baseBranch, ...repo.allowedBaseBranches].map((b) => b.toLowerCase());
   if (reserved.includes(branch.toLowerCase())) {
-    return `Push refused: ${branch} is a base or protected branch of ${repoSlug}; Pit only pushes pit/* branches`;
+    return `Push refused: ${pitLabel(branch)} is a base or protected branch of ${repoSlug}; Pit only pushes pit/* branches`;
   }
   if (!PIT_BRANCH_RE.test(branch)) {
-    return `Push refused: branch ${branch} must match pit/<slug>-<6-char id> in ${repoSlug}`;
+    return `Push refused: branch ${pitLabel(branch)} must match pit/<slug>-<6-char id> in ${repoSlug}`;
   }
   return null;
 }
@@ -155,4 +165,9 @@ export function stripPitAttribution(text: string): string {
     .replace(/\s+$/, "")
     .replace(/\n+\s*-{3,}$/, "")
     .replace(/\s+$/, "");
+}
+
+export interface PitRepoPolicy {
+  allowedBaseBranches: string[];
+  neverTargetBranches: string[];
 }

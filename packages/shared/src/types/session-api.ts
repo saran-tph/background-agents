@@ -338,6 +338,7 @@ export type GeneratedFileUploadResponse = z.infer<typeof generatedFileUploadResp
 export const createSessionResponseSchema = z.object({
   sessionId: z.string().min(1),
   status: sessionStatusSchema,
+  baseBranch: z.string().optional(),
 });
 
 export type CreateSessionResponse = z.infer<typeof createSessionResponseSchema>;

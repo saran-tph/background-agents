@@ -236,3 +236,38 @@ describe("GET /health", () => {
     expect(await (await get(unsafe)).json()).toMatchObject({ pit: "unsafe-off" });
   });
 });
+
+describe("initializeSession refuses a requested base that is not allowed, before any write", () => {
+  const basePolicy = JSON.stringify({
+    repos: {
+      "acme/web": {
+        baseBranch: "feature/base",
+        allowedBaseBranches: ["feature/base", "develop"],
+        neverTargetBranches: ["master", "main", "production"],
+        protectedBranches: ["main"],
+      },
+    },
+  });
+  const input = (branch: string) =>
+    ({
+      harness: "claude",
+      repoOwner: "acme",
+      repoName: "web",
+      repoId: 1,
+      branch,
+      defaultBranch: "master",
+      participantCanonicalUserId: "u-1",
+      managedSkills: resolved(["s-13", "s-pit"]),
+    }) as unknown as SessionInitInput;
+  it("with the allowed list in a pit_base_not_allowed admission error", async () => {
+    const err = await initializeSession(
+      { PIT_POLICY: basePolicy } as unknown as Env,
+      input("release-1.0"),
+      { db: fakeCatalog(globalPair).db } as never
+    ).catch((e) => e);
+    expect(err).toBeInstanceOf(HarnessAdmissionError);
+    expect(err.status).toBe(400);
+    expect(err.code).toBe("pit_base_not_allowed");
+    expect(err.message).toContain("feature/base, develop");
+  });
+});

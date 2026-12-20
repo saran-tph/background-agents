@@ -21,6 +21,8 @@ import { DEFAULT_BASE_BRANCH } from "../repos/default-branch";
 import { resolveSandboxBackendName } from "../sandbox/provider-name";
 import { HarnessAdmissionError } from "../harness-admission";
 import { checkPitSession, loadEffectiveSkills } from "../pit/enforcement";
+import { resolvePitSessionBase } from "../pit/base-policy";
+import { parsePitPolicy } from "../pit/policy";
 
 const logger = createLogger("session-init");
 
@@ -130,7 +132,16 @@ export async function initializeSession(
   if (!hasRepoOwner && (hasBranchContext(input.branch) || hasBranchContext(input.defaultBranch))) {
     throw new Error("No-repository sessions must not include branch context");
   }
-  const branch = hasRepoOwner ? input.branch : null;
+  const pitBase = hasRepoOwner
+    ? resolvePitSessionBase(
+        parsePitPolicy(env.PIT_POLICY),
+        `${input.repoOwner}/${input.repoName}`,
+        input.branch ?? undefined,
+        input.githubReview === true
+      )
+    : null;
+  if (pitBase && !pitBase.ok) throw new HarnessAdmissionError(pitBase.message, 400, "pit_base_not_allowed");
+  const branch = hasRepoOwner ? (pitBase?.ok ? pitBase.branch : input.branch) : null;
   const defaultBranch = hasRepoOwner ? input.defaultBranch : null;
 
   const now = Date.now();

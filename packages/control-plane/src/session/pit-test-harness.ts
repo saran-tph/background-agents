@@ -26,7 +26,7 @@ export function createPitInput(overrides: Partial<CreatePullRequestInput> = {}):
   };
 }
 
-export function createPitHarness(pitPolicy: PitPolicy | null) {
+export function createPitHarness(pitPolicy: PitPolicy | null, sessionBase = "main") {
   const session: SessionRow = {
     id: "session-1",
     session_name: "session-name-1",
@@ -34,7 +34,7 @@ export function createPitHarness(pitPolicy: PitPolicy | null) {
     repo_owner: "acme",
     repo_name: "web",
     repo_id: 123,
-    base_branch: "main",
+    base_branch: sessionBase,
     branch_name: null,
     base_sha: null,
     current_sha: null,
@@ -63,7 +63,7 @@ export function createPitHarness(pitPolicy: PitPolicy | null) {
       repo_owner: "acme",
       repo_name: "web",
       repo_id: 123,
-      base_branch: "main",
+      base_branch: sessionBase,
       branch_name: null,
       base_sha: null,
       current_sha: null,

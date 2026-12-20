@@ -51,7 +51,14 @@ describe("checkPitEnv", () => {
 });
 
 const raw = JSON.stringify({
-  repos: { "Acme/Web": { baseBranch: "feature/base", protectedBranches: ["main", "develop"] } },
+  repos: {
+    "Acme/Web": {
+      baseBranch: "feature/base",
+      allowedBaseBranches: ["feature/base", "develop"],
+      neverTargetBranches: ["master", "main", "production"],
+      protectedBranches: ["main", "develop"],
+    },
+  },
 });
 
 describe("parsePitPolicy", () => {
@@ -68,12 +75,38 @@ describe("parsePitPolicy", () => {
   });
 });
 
+describe("parsePitPolicy migration", () => {
+  it("accepts an old policy without the new keys", () => {
+    const old = parsePitPolicy(JSON.stringify({ repos: { "a/b": { baseBranch: "feature/x", protectedBranches: ["main"] } } }));
+    expect(old?.repos["a/b"]).toEqual({
+      baseBranch: "feature/x",
+      allowedBaseBranches: ["feature/x"],
+      neverTargetBranches: ["master", "main", "production"],
+      protectedBranches: ["main"],
+    });
+  });
+  it("throws when the allowed list lacks the default or contains a never-target branch", () => {
+    const bad = (extra: object) =>
+      JSON.stringify({ repos: { "a/b": { baseBranch: "feature/x", protectedBranches: [], ...extra } } });
+    expect(() => parsePitPolicy(bad({ allowedBaseBranches: ["develop"] }))).toThrow(/a\/b/);
+    expect(() => parsePitPolicy(bad({ allowedBaseBranches: ["feature/x", "master"] }))).toThrow(/a\/b/);
+  });
+});
+
 describe("checkPitBase", () => {
   const policy = parsePitPolicy(raw);
   it("is off without a policy", () => expect(checkPitBase(null, "acme/web", "main")).toBeNull());
-  it("accepts the configured base", () => expect(checkPitBase(policy, "ACME/web", "feature/base")).toBeNull());
-  it.each(["main", "develop", "feature/other", "", undefined])("refuses %s", (base) => {
-    expect(checkPitBase(policy, "acme/web", base)).toContain("acme/web");
+  it.each(["feature/base", "develop"])("accepts the allowed base %s", (base) => {
+    expect(checkPitBase(policy, "ACME/web", base)).toBeNull();
+  });
+  it("resolves a missing base to the default", () => {
+    expect(checkPitBase(policy, "acme/web", undefined)).toBeNull();
+    expect(checkPitBase(policy, "acme/web", "")).toBeNull();
+  });
+  it.each(["main", "master", "feature/other"])("refuses %s and lists the allowed bases", (base) => {
+    const msg = checkPitBase(policy, "acme/web", base);
+    expect(msg).toContain("acme/web");
+    expect(msg).toContain("feature/base, develop");
   });
   it("refuses a repo outside the policy", () => expect(checkPitBase(policy, "acme/other", "feature/base")).toContain("not managed"));
 });
@@ -85,7 +118,7 @@ describe("checkPitPushBranch", () => {
     expect(checkPitPushBranch(policy, "acme/web", "pit/fix-x-ab12cd")).toBeNull();
     expect(checkPitPushBranch(policy, "acme/web", "refs/heads/pit/fix-x-ab12cd")).toBeNull();
   });
-  it.each(["main", "Feature/Base", "feature-x", "pit/nosuffix", "pit/fix-x-AB12CD"])("refuses %s", (ref) => {
+  it.each(["main", "Feature/Base", "develop", "master", "feature-x", "pit/nosuffix", "pit/fix-x-AB12CD"])("refuses %s", (ref) => {
     expect(checkPitPushBranch(policy, "acme/web", ref)).toContain("acme/web");
   });
 });

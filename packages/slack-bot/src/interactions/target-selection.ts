@@ -129,6 +129,7 @@ export async function handleTargetSelection(
     turnPlan,
     launchPlan,
     classification,
+    requestedBase,
   } = pendingData;
   if (selectedBy !== userId) {
     await postEphemeral(
@@ -301,6 +302,7 @@ export async function handleTargetSelection(
     imageOnly,
     launchPlan: resolvedLaunchPlan,
     launchSettings,
+    requestedBase,
     startingStatus,
     // Newer records hold the request text itself; older ones hold the attributed prompt.
     statusTitle: unattributedPrompt ? message : undefined,

@@ -38,7 +38,7 @@ export class HarnessAdmissionError extends Error {
     message: string,
     readonly status: 400 | 409 = 400,
     /** Set for errors a client should recognize; today only `provider_not_connected`. */
-    readonly code?: "provider_not_connected",
+    readonly code?: "provider_not_connected" | "pit_base_not_allowed",
     readonly provider?: ModelProviderId
   ) {
     super(message);
@@ -70,7 +70,9 @@ export function harnessErrorResponse(
       error: cause.message,
       ...(cause.code === "provider_not_connected"
         ? { code: cause.code, ...(cause.provider ? { provider: cause.provider } : {}) }
-        : {}),
+        : cause.code === "pit_base_not_allowed"
+          ? { code: cause.code }
+          : {}),
     },
     status
   );

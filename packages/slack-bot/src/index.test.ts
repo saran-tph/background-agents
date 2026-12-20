@@ -3830,7 +3830,7 @@ describe("POST /interactions", () => {
     expect(kvPut).not.toHaveBeenCalledWith("user_repo_branch:U123:acme/unknown", "release/2026-03");
   });
 
-  it("forwards display identity and prefers repo branch over global branch on session creation", async () => {
+  it("forwards display identity and never sends a stored branch preference on session creation", async () => {
     const slackFetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
       return new Response(JSON.stringify({ ok: true, channel: "C123", ts: "123.456" }), {
         status: 200,
@@ -3940,7 +3940,7 @@ describe("POST /interactions", () => {
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     expect(body.actorDisplayName).toBe("Jane");
     expect(body.actorEmail).toBe("jane@example.com");
-    expect(body.branch).toBe("repo-branch");
+    expect(body.branch).toBeUndefined();
     expect(mockGetUserInfo).toHaveBeenCalledOnce();
     // Identity travels via the signed actor assertion, never the body.
     expect(body.actorUserId).toBeUndefined();

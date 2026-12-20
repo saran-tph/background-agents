@@ -1,5 +1,6 @@
 import { generateBranchName } from "@open-inspect/shared/git";
 import type { ScmSettings } from "@open-inspect/shared/types/integrations";
+import { checkPitAgentBase } from "../pit/base-policy";
 import { toDisplayStatus } from "@open-inspect/shared/types/artifacts";
 import type {
   SessionPullRequestRecord,
@@ -209,6 +210,15 @@ export class SessionPullRequestService {
     const memberRow = target.row;
     const isPrimary = target.isPrimary;
     const targetRepo = { repoOwner: target.repoOwner, repoName: target.repoName };
+    const pitAgentBaseError = checkPitAgentBase(
+      this.deps.pitPolicy ?? null,
+      `${targetRepo.repoOwner}/${targetRepo.repoName}`,
+      input.baseBranch,
+      target.baseBranch
+    );
+    if (pitAgentBaseError) {
+      return { kind: "error", status: 400, error: pitAgentBaseError };
+    }
 
     this.deps.log.info("Creating PR", {
       user_id: input.promptingUserId,
