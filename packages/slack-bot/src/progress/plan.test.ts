@@ -54,7 +54,8 @@ describe("buildPlanTasks", () => {
   });
 
   it("redacts token shapes from step details", () => {
-    const [grep] = buildPlanTasks([call("grep", "Searched for ghp_0123456789abcdefghij0123456789abcdef")], "done");
+    const token = ["ghp", "0123456789abcdefghij0123456789abcdef"].join("_");
+    const [grep] = buildPlanTasks([call("grep", `Searched for ${token}`)], "done");
     expect(grep.detail).toBe("Searched for [redacted]");
   });
 
@@ -137,15 +138,8 @@ describe("renderProgress with a session card", () => {
         elements: [{ type: "mrkdwn", text: "Session defaults: Claude Haiku 4.5" }],
       },
       {
-        type: "actions",
-        elements: [
-          {
-            type: "button",
-            text: { type: "plain_text", text: "View Session" },
-            url: "https://app.test/session/session-1",
-            action_id: "view_session",
-          },
-        ],
+        type: "section",
+        text: { type: "mrkdwn", text: "<https://app.test/session/session-1|View session>" },
       },
     ]);
   });
@@ -161,7 +155,7 @@ describe("renderProgress with a session card", () => {
     const rendered = renderProgress([], "done", card);
     expect(rendered.blocks[0]).toMatchObject({ title: "Finished" });
     expect(statuses(rendered)).toEqual([["Starting work", "complete"]]);
-    expect(rendered.blocks.at(-1)).toMatchObject({ type: "actions" });
+    expect(rendered.blocks.at(-1)).toMatchObject({ type: "section" });
   });
 
   it("shows no link without a web app URL", () => {

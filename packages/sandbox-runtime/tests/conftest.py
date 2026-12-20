@@ -57,6 +57,11 @@ def allow_no_pit_policy(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def disable_pit_output_style(monkeypatch):
+    monkeypatch.setenv("PIT_OUTPUT_STYLE", "off")
+
+
+@pytest.fixture(autouse=True)
 def isolate_bedrock_state():
     """The Bedrock credentials live in module state after boot; start each test without."""
     from sandbox_runtime import bedrock_provider

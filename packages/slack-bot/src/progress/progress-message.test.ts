@@ -300,7 +300,7 @@ describe("launch plan", () => {
   const hasLink = (mock: typeof postMessage | typeof updateMessage, call = 0) =>
     (
       (vi.mocked(mock).mock.calls[call]?.at(-1) as { blocks: Array<{ type: string }> }).blocks ?? []
-    ).some((block) => block.type === "actions");
+    ).some((block) => block.type === "section" && JSON.stringify(block).includes("|View session>"));
   const textOf = (mock: typeof postMessage | typeof updateMessage, call = 0) =>
     JSON.stringify(vi.mocked(mock).mock.calls[call]?.at(-1));
   const steps = (mock: typeof postMessage | typeof updateMessage, call = 0) =>

@@ -34,6 +34,7 @@ from .claude_env import OAUTH_MANAGED_ENV_VAR
 from .codex import CodexHarness, CodexHarnessConfig
 from .opencode import OpencodeHarness
 from .opencode_client import OpenCodeClient
+from .pit_output_style import with_output_style
 from .pit_required_skills import (
     check_required_skills,
     require_claude_harness,
@@ -42,6 +43,7 @@ from .pit_required_skills import (
 from .tools import ToolServerConfig
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from ..attachment_processor import AttachmentProcessor
@@ -105,7 +107,6 @@ def build_agent_harness(
             check_required_skills(handoff.config_dir, os.environ)
             session_config = _session_config_from_env()
             oauth_managed = bool(os.environ.get(OAUTH_MANAGED_ENV_VAR))
-            guidance = _claude_guidance(handoff.workdir, handoff.workspace_dir)
             config = ClaudeHarnessConfig(
                 workdir=handoff.workdir,
                 add_dirs=handoff.additional_dirs,
@@ -115,9 +116,7 @@ def build_agent_harness(
                 mcp_servers=_mcp_servers_from(session_config),
                 default_model=str(session_config.get("model") or "claude-sonnet-5-5"),
                 oauth_managed=oauth_managed,
-                system_prompt_append=with_required_skills(
-                    append_memory(guidance, handoff.config_dir), os.environ
-                ),
+                system_prompt_append=_claude_system_prompt(handoff, os.environ),
                 tools=ToolServerConfig(
                     control_plane_url=identity.control_plane_url,
                     session_id=identity.session_id,
@@ -204,6 +203,12 @@ def _mcp_servers_from(session_config: dict[str, object]) -> tuple[dict[str, obje
     if not isinstance(servers, list):
         return ()
     return tuple(server for server in servers if isinstance(server, dict))
+
+
+def _claude_system_prompt(handoff: ClaudeHarnessHandoff, environ: Mapping[str, str]) -> str | None:
+    guidance = _claude_guidance(handoff.workdir, handoff.workspace_dir)
+    styled = with_output_style(guidance, environ)
+    return with_required_skills(append_memory(styled, handoff.config_dir), environ)
 
 
 def _claude_guidance(workdir: Path, workspace_dir: Path | None) -> str | None:

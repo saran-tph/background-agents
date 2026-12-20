@@ -17,6 +17,7 @@ import {
   type SlackWireDenialReason,
 } from "@open-inspect/shared/slack";
 import type { SlackGlobalSettings } from "@open-inspect/shared/types/integrations";
+import { linkCtaBlock, sessionPageUrl } from "@open-inspect/shared/slack";
 import { z } from "zod";
 import { IntegrationSettingsStore, resolveSlackSettings } from "../db/integration-settings";
 import { SessionIndexStore } from "../db/session-index";
@@ -400,16 +401,9 @@ function buildBlocks(opts: {
   ];
 
   if (opts.webAppUrl) {
-    blocks.push({
-      type: "actions",
-      elements: [
-        {
-          type: "button",
-          text: { type: "plain_text", text: "View Session" },
-          url: `${opts.webAppUrl.replace(/\/$/, "")}/session/${opts.sessionId}`,
-        },
-      ],
-    });
+    blocks.push(
+      linkCtaBlock([{ label: "View session", url: sessionPageUrl(opts.webAppUrl, opts.sessionId) }])
+    );
   }
 
   return blocks;

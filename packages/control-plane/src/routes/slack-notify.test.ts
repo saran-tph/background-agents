@@ -514,7 +514,12 @@ describe("handleSlackNotify", () => {
       expect(sentBody.thread_ts).toBeUndefined();
       expect(sentBody.text).toContain("session sess-1");
       expect(sentBody.text).toContain("hello");
-      expect(lastLogPayload(consoleWarnSpy, "Slack notify: no thread for session, posting permalink fallback")).toBeTruthy();
+      expect(
+        lastLogPayload(
+          consoleWarnSpy,
+          "Slack notify: no thread for session, posting permalink fallback"
+        )
+      ).toBeTruthy();
     });
   });
 
@@ -678,6 +683,33 @@ describe("handleSlackNotify", () => {
     }
     // Nothing lost: the closing recommendation survives.
     expect(sections.map((b) => b.text!.text).join("")).toContain("RECOMMENDATION: do the thing.");
+  });
+
+  it("posts a View session text link under the message, not a button", async () => {
+    seedActiveSession();
+    integrationStoreMock.getResolvedConfig.mockResolvedValue({
+      enabledRepos: null,
+      settings: { agentNotificationsEnabled: true, mentionsPolicy: "strip" },
+    });
+    mockSlackResponse({ body: { ok: true, channel: "C1", ts: "12345.67890" } });
+    mockSlackResponse({
+      body: { ok: true, permalink: "https://x.slack.com/archives/C1/p1", channel: "C1" },
+    });
+
+    const res = await callHandler(
+      { channel: "#ops", text: "Done.", thread_ts: "100.1" },
+      { WEB_APP_URL: "https://app.example.com/" }
+    );
+    expect(res.status).toBe(200);
+    const sentBody = JSON.parse(fetchMock.mock.calls[0][1].body as string) as {
+      blocks: Array<{ type: string; text?: { text: string } }>;
+    };
+    expect(sentBody.blocks.some((block) => block.type === "actions")).toBe(false);
+    const cta = sentBody.blocks.find((block) => block.text?.text.includes("|View session>"));
+    expect(cta?.type).toBe("section");
+    expect(cta?.text?.text).toMatch(
+      /^<https:\/\/app\.example\.com\/session\/[^|>]+\|View session>$/
+    );
   });
 
   it("strips broadcasts, sanitizes links, applies mentions policy, and reports metadata", async () => {

@@ -10,6 +10,7 @@
 
 import type { ToolCallSummary } from "@open-inspect/shared/types/artifacts";
 import { redactTokenShapes } from "../completion/pit-redact";
+import { linkCtaBlock } from "@open-inspect/shared/slack";
 
 export type TurnOutcome = "working" | "done" | "failed" | "stopped";
 export type TaskStatus = "in_progress" | "complete" | "error";
@@ -157,17 +158,7 @@ export function renderProgress(
     blocks.push({ type: "context", elements: [{ type: "mrkdwn", text: notice }] });
   }
   if (card?.sessionUrl) {
-    blocks.push({
-      type: "actions",
-      elements: [
-        {
-          type: "button",
-          text: { type: "plain_text", text: "View Session" },
-          url: card.sessionUrl,
-          action_id: "view_session",
-        },
-      ],
-    });
+    blocks.push(linkCtaBlock([{ label: "View session", url: card.sessionUrl }]));
   }
   return {
     text: [`${title}: ${tasks[tasks.length - 1].title}`, ...notices].join("\n"),

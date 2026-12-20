@@ -28,9 +28,33 @@ const warning =
 
 function setup(
   withMcpWarning: boolean,
-  response: { textContent?: string; success?: boolean; artifact?: boolean } = {}
+  response: {
+    textContent?: string;
+    success?: boolean;
+    artifact?: boolean;
+    beforeTool?: string;
+    toolAfter?: boolean;
+  } = {}
 ) {
   const events: EventResponse[] = [
+    ...(response.beforeTool !== undefined
+      ? [
+          {
+            id: "token-0",
+            type: "token" as const,
+            messageId: job.messageId,
+            createdAt: 1.5,
+            data: { content: response.beforeTool },
+          },
+          {
+            id: "tool-1",
+            type: "tool_call" as const,
+            messageId: job.messageId,
+            createdAt: 1.6,
+            data: { tool: "Bash", args: { command: "npm test" } },
+          },
+        ]
+      : []),
     ...(withMcpWarning
       ? [
           {
@@ -57,6 +81,15 @@ function setup(
       data: { success: response.success ?? true },
     },
   ];
+  if (response.toolAfter) {
+    events.push({
+      id: "tool-2",
+      type: "tool_call",
+      messageId: job.messageId,
+      createdAt: 4,
+      data: { tool: "Bash", args: { command: "npm test" } },
+    });
+  }
   if (response.artifact) {
     events.push({
       id: "artifact-1",
@@ -114,6 +147,38 @@ afterEach(() => {
 });
 
 describe("MCP warning completion delivery", () => {
+  it("posts the reply after the last tool call, not the narration before it", async () => {
+    const { env, slackFetch } = setup(false, {
+      beforeTool: "Looking.",
+      textContent: "Looking.\n\nDone: PR #1 ready.",
+    });
+    await expect(processSlackCompletion({ ...job, source: "session" }, env)).resolves.toEqual({
+      kind: "ack",
+    });
+    const post = slackFetch.mock.calls.find(([url]) => String(url).endsWith("chat.postMessage"));
+    const payload = JSON.parse(String(post?.[1]?.body));
+    expect(payload.blocks[0]).toEqual({ type: "markdown", text: "Done: PR #1 ready." });
+  });
+
+  it("suppresses an automation whose final reply is NO_REPLY after narration and a tool call", async () => {
+    const { env, slackFetch } = setup(false, {
+      beforeTool: "Checked the repo.",
+      textContent: "Checked the repo.\n\nNO_REPLY",
+    });
+    await expect(processSlackCompletion(job, env)).resolves.toEqual({ kind: "ack" });
+    expect(slackFetch.mock.calls.map(([url]) => String(url))).not.toContain(
+      "https://slack.com/api/chat.postMessage"
+    );
+  });
+
+  it("still suppresses an automation whose turn text is NO_REPLY and ends on a tool call", async () => {
+    const { env, slackFetch } = setup(false, { textContent: "NO_REPLY", toolAfter: true });
+    await expect(processSlackCompletion(job, env)).resolves.toEqual({ kind: "ack" });
+    expect(slackFetch.mock.calls.map(([url]) => String(url))).not.toContain(
+      "https://slack.com/api/chat.postMessage"
+    );
+  });
+
   it.each(["NO_REPLY", " no_reply. ", "", "   "])(
     "posts only the operational warning when an automation declines with %j",
     async (textContent) => {
@@ -130,6 +195,10 @@ describe("MCP warning completion delivery", () => {
       expect(payload.blocks).toEqual([
         { type: "section", text: { type: "mrkdwn", text: `:warning: ${warning}` } },
         expect.objectContaining({ type: "context" }),
+        {
+          type: "section",
+          text: { type: "mrkdwn", text: "<https://app.test/session/session-1|View session>" },
+        },
         expect.objectContaining({
           type: "actions",
           elements: expect.arrayContaining([

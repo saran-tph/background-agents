@@ -280,6 +280,50 @@ export async function fetchToolCallSummaries(
 // Internal helpers
 // ---------------------------------------------------------------------------
 
+function lastParagraph(text: string): string {
+  const paragraphs: string[] = [];
+  let current: string[] = [];
+  let inFence = false;
+  for (const line of text.split("\n")) {
+    if (line.trimStart().startsWith("```")) inFence = !inFence;
+    if (!inFence && line.trim() === "") {
+      if (current.length > 0) paragraphs.push(current.join("\n"));
+      current = [];
+    } else {
+      current.push(line);
+    }
+  }
+  if (current.length > 0) paragraphs.push(current.join("\n"));
+  return (
+    paragraphs
+      .map((paragraph) => paragraph.trim())
+      .filter((p) => p.length > 0)
+      .at(-1) ?? ""
+  );
+}
+
+function finalAssistantText(chronologicalEvents: EventResponse[]): string {
+  let lastToolIndex = -1;
+  let narrated = "";
+  let latest = "";
+  chronologicalEvents.forEach((event, index) => {
+    if (event.type === "tool_call") {
+      lastToolIndex = index;
+      narrated = latest;
+    }
+    if (event.type === "token") latest = String(event.data.content ?? "");
+  });
+  if (lastToolIndex === -1) return latest;
+  const extendsNarration = !narrated || latest.startsWith(narrated);
+  const after = !narrated
+    ? latest
+    : extendsNarration
+      ? latest.slice(narrated.length).replace(/^\s+/, "")
+      : "";
+  if (after.trim()) return after;
+  return lastParagraph(extendsNarration ? narrated : latest);
+}
+
 /**
  * Aggregate persisted control-plane events into the structured response shape
  * consumed by callbacks and child-session introspection.
@@ -291,12 +335,9 @@ export function buildAgentResponseFromEvents(
 ): AgentResponse {
   const chronologicalEvents = sortEventsChronologically(events);
 
-  // Token events contain cumulative text, so only the chronologically last one matters.
-  const tokenEvents = chronologicalEvents.filter(
-    (event): event is EventResponse & { type: "token" } => event.type === "token"
-  );
-  const lastToken = tokenEvents[tokenEvents.length - 1];
+  const lastToken = chronologicalEvents.filter((event) => event.type === "token").at(-1);
   const textContent = lastToken ? String(lastToken.data.content ?? "") : "";
+  const finalText = finalAssistantText(chronologicalEvents);
 
   const toolCalls: ToolCallSummary[] = chronologicalEvents
     .filter((event) => event.type === "tool_call")
@@ -355,6 +396,7 @@ export function buildAgentResponseFromEvents(
   return {
     ...(mcpWarnings.length ? { mcpWarnings } : {}),
     textContent,
+    finalText,
     toolCalls,
     artifacts:
       eventArtifacts.length > 0

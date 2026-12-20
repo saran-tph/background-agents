@@ -122,6 +122,7 @@ describe("buildAgentResponseFromEvents", () => {
 
     expect(response).toEqual({
       textContent: "done",
+      finalText: "done",
       toolCalls: [
         { tool: "Bash", summary: "Ran: npm test" },
         { tool: "Read", summary: "Read README.md" },
@@ -880,5 +881,70 @@ describe("fetchToolCallSummaries", () => {
     await expect(fetchToolCallSummaries(deps(fetcher), "s1", "m1")).rejects.toBeInstanceOf(
       ProtectedReadError
     );
+  });
+});
+
+describe("reply text is the final assistant message", () => {
+  const token = (id: string, content: string, createdAt: number): EventResponse =>
+    ({ id, type: "token", data: { content }, messageId: "m1", createdAt }) as EventResponse;
+  const tool = (id: string, createdAt: number): EventResponse =>
+    ({
+      id,
+      type: "tool_call",
+      data: { tool: "Bash", args: { command: "npm test" } },
+      messageId: "m1",
+      createdAt,
+    }) as EventResponse;
+
+  it("reports the text after the last tool call as finalText and keeps textContent for the whole turn", () => {
+    const response = buildAgentResponseFromEvents([
+      token("t1", "Looking.", 10),
+      tool("c1", 20),
+      token("t2", "Looking.\n\nPR #1 is ready.", 30),
+    ]);
+    expect(response.finalText).toBe("PR #1 is ready.");
+    expect(response.textContent).toBe("Looking.\n\nPR #1 is ready.");
+  });
+
+  it("falls back to the last narration block when the turn ends on a tool call", () => {
+    const response = buildAgentResponseFromEvents([
+      token("t1", "First block.", 10),
+      tool("c1", 20),
+      token("t2", "First block.\n\nLast block.", 30),
+      tool("c2", 40),
+    ]);
+    expect(response.finalText).toBe("Last block.");
+    expect(response.textContent).toBe("First block.\n\nLast block.");
+  });
+
+  it("uses the block after the last tool call in a two-block turn", () => {
+    const response = buildAgentResponseFromEvents([
+      token("t1", "Block one.", 10),
+      tool("c1", 20),
+      token("t2", "Block one.\n\nBlock two.", 30),
+    ]);
+    expect(response.finalText).toBe("Block two.");
+  });
+
+  it("is empty when the turn has no text at all", () => {
+    const response = buildAgentResponseFromEvents([tool("c1", 20)]);
+    expect(response.finalText).toBe("");
+    expect(response.textContent).toBe("");
+  });
+
+  it("keeps a fenced code block whole when it has blank lines inside", () => {
+    const fenced = "```\nline a\n\nline b\n```";
+    const response = buildAgentResponseFromEvents([
+      token("t1", `Intro\n\n${fenced}`, 10),
+      tool("c1", 20),
+    ]);
+    expect(response.finalText).toBe(fenced);
+    expect((response.finalText?.match(/```/g) ?? []).length % 2).toBe(0);
+  });
+
+  it("keeps the whole reply when no tool call ran", () => {
+    const response = buildAgentResponseFromEvents([token("t1", "Only text.", 10)]);
+    expect(response.finalText).toBe("Only text.");
+    expect(response.textContent).toBe("Only text.");
   });
 });

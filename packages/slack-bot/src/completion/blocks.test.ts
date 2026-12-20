@@ -1,7 +1,7 @@
 import { TEST_MODELS } from "@open-inspect/shared/models";
 import { describe, expect, it } from "vitest";
 import { MARKDOWN_BLOCK_MAX_CHARS } from "@open-inspect/shared/slack";
-import { buildCompletionBlocks } from "./blocks";
+import { buildCompletionBlocks, FINAL_REPLY_MAX_CHARS } from "./blocks";
 import type { AgentResponse } from "@open-inspect/shared/types/artifacts";
 import type { SlackCallbackContext } from "@open-inspect/shared/types/session-api";
 
@@ -20,6 +20,15 @@ const BASE_RESPONSE: AgentResponse = {
   mediaArtifacts: [],
   success: true,
 };
+
+function ctaText(blocks: ReturnType<typeof buildCompletionBlocks>): string {
+  return blocks
+    .map((block) =>
+      block.type === "section" ? (block as { text: { text: string } }).text.text : ""
+    )
+    .filter((text) => text.length > 0)
+    .join("\n");
+}
 
 function getActionElements(
   blocks: ReturnType<typeof buildCompletionBlocks>
@@ -47,17 +56,15 @@ describe("buildCompletionBlocks", () => {
     expect(footerText).not.toContain("<!channel>");
   });
 
-  it("renders only View Session when there are no artifacts", () => {
+  it("puts a View session text link under the reply, not a button", () => {
     const blocks = buildCompletionBlocks(
       "session-123",
       BASE_RESPONSE,
       BASE_CONTEXT,
       "https://app.openinspect.dev"
     );
-    const actionElements = getActionElements(blocks);
-
-    expect(actionElements).toHaveLength(1);
-    expect(actionElements[0]?.action_id).toBe("view_session");
+    expect(getActionElements(blocks)).toHaveLength(0);
+    expect(ctaText(blocks)).toBe("<https://app.openinspect.dev/session/session-123|View session>");
   });
 
   it("adds Create PR button for manual PR branch artifacts", () => {
@@ -83,13 +90,7 @@ describe("buildCompletionBlocks", () => {
       BASE_CONTEXT,
       "https://app.openinspect.dev"
     );
-    const actionElements = getActionElements(blocks);
-    const createPrButton = actionElements.find((element) => element.action_id === "create_pr");
-
-    expect(createPrButton).toBeDefined();
-    expect(createPrButton?.url).toBe(
-      "https://github.com/octocat/hello-world/pull/new/main...open-inspect%2Fsession-123"
-    );
+    expect(ctaText(blocks)).toContain("|Create PR>");
   });
 
   it("does not add Create PR button when a PR artifact exists", () => {
@@ -121,10 +122,7 @@ describe("buildCompletionBlocks", () => {
       BASE_CONTEXT,
       "https://app.openinspect.dev"
     );
-    const actionElements = getActionElements(blocks);
-    const createPrButton = actionElements.find((element) => element.action_id === "create_pr");
-
-    expect(createPrButton).toBeUndefined();
+    expect(ctaText(blocks)).not.toContain("Create PR");
   });
 
   it("does not add Create PR button for non-manual branch artifacts", () => {
@@ -149,10 +147,7 @@ describe("buildCompletionBlocks", () => {
       BASE_CONTEXT,
       "https://app.openinspect.dev"
     );
-    const actionElements = getActionElements(blocks);
-    const createPrButton = actionElements.find((element) => element.action_id === "create_pr");
-
-    expect(createPrButton).toBeUndefined();
+    expect(ctaText(blocks)).not.toContain("Create PR");
   });
 
   it("does not add Create PR button for wrong-type manual PR metadata", () => {
@@ -177,10 +172,7 @@ describe("buildCompletionBlocks", () => {
       BASE_CONTEXT,
       "https://app.openinspect.dev"
     );
-    const actionElements = getActionElements(blocks);
-    const createPrButton = actionElements.find((element) => element.action_id === "create_pr");
-
-    expect(createPrButton).toBeUndefined();
+    expect(ctaText(blocks)).not.toContain("Create PR");
   });
 
   it("falls back to branch artifact URL when createPrUrl is missing", () => {
@@ -205,11 +197,7 @@ describe("buildCompletionBlocks", () => {
       BASE_CONTEXT,
       "https://app.openinspect.dev"
     );
-    const actionElements = getActionElements(blocks);
-    const createPrButton = actionElements.find((element) => element.action_id === "create_pr");
-
-    expect(createPrButton).toBeDefined();
-    expect(createPrButton?.url).toBe(fallbackUrl);
+    expect(ctaText(blocks)).toContain("|Create PR>");
   });
 });
 
@@ -237,9 +225,16 @@ describe("response block", () => {
     const blocks = build("p".repeat(MARKDOWN_BLOCK_MAX_CHARS * 2));
     const [response] = markdownBlocks(blocks);
     expect(markdownBlocks(blocks)).toHaveLength(1);
-    expect(response.text.length).toBeLessThanOrEqual(MARKDOWN_BLOCK_MAX_CHARS);
-    expect(response.text).toContain("truncated — open the session");
-    expect(getActionElements(blocks).some((el) => el.action_id === "view_session")).toBe(true);
+    expect(response.text.length).toBeLessThanOrEqual(FINAL_REPLY_MAX_CHARS);
+    expect(response.text).toContain("Full output in the session.");
+    expect(ctaText(blocks)).toContain("|View session>");
+  });
+
+  it("cuts a reply past the final reply limit", () => {
+    const [response] = markdownBlocks(build("w ".repeat(2000)));
+    expect(response.text.length).toBeLessThanOrEqual(FINAL_REPLY_MAX_CHARS);
+    expect(response.text.length).toBeGreaterThan(FINAL_REPLY_MAX_CHARS - 200);
+    expect(response.text).toContain("Full output in the session.");
   });
 
   it("keeps code fences balanced when the cut lands inside a fence", () => {
@@ -252,8 +247,138 @@ describe("response block", () => {
     ];
     const [response] = markdownBlocks(build(code.join("\n")));
     expect(response.text.length).toBeLessThanOrEqual(MARKDOWN_BLOCK_MAX_CHARS);
-    expect(response.text).toContain("truncated — open the session");
+    expect(response.text).toContain("Full output in the session.");
     expect(fenceCount(response.text) % 2).toBe(0);
+  });
+
+  it("cuts an over-cap reply at a line boundary and keeps the session link", () => {
+    const lines = Array.from({ length: 200 }, (_, i) => `line ${i} of the answer`);
+    const blocks = build(lines.join("\n"));
+    const [response] = markdownBlocks(blocks);
+    expect(response.text.length).toBeLessThanOrEqual(FINAL_REPLY_MAX_CHARS);
+    expect(response.text).toMatch(/line \d+ of the answer\n\n_Full output in the session\._$/);
+    expect(ctaText(blocks)).toContain("<https://inspect.example.com/session/sess-1|View session>");
+  });
+
+  it("keeps a reply within the cap whole, with no note", () => {
+    const text = "x".repeat(FINAL_REPLY_MAX_CHARS);
+    expect(build(text)[0]).toEqual({ type: "markdown", text });
+  });
+
+  it("normalises a trailing slash on the web app URL in the session link", () => {
+    const blocks = buildCompletionBlocks(
+      "session-123",
+      BASE_RESPONSE,
+      BASE_CONTEXT,
+      "https://app.openinspect.dev/"
+    );
+    expect(ctaText(blocks)).toBe("<https://app.openinspect.dev/session/session-123|View session>");
+  });
+
+  it("renders an agent-supplied PR URL that is not https on github.com as plain text", () => {
+    const createPr = (url: string) =>
+      buildCompletionBlocks(
+        "session-123",
+        {
+          ...BASE_RESPONSE,
+          artifacts: [
+            {
+              type: "branch",
+              url: "https://github.com/octocat/hello-world/tree/x",
+              label: "Branch",
+              metadata: { mode: "manual_pr", createPrUrl: url },
+            },
+          ],
+        },
+        BASE_CONTEXT,
+        "https://app.openinspect.dev"
+      );
+    for (const url of [
+      "https://x.example/session/s|1>",
+      "javascript:alert(1)",
+      "http://github.com/a",
+    ]) {
+      const text = ctaText(createPr(url));
+      expect(text).toContain("Create PR");
+      expect(text).not.toContain(url.split("|")[0] ?? "");
+      expect(text).not.toMatch(/<(javascript|http:|https:\/\/x\.example)/);
+    }
+  });
+
+  it("escapes a mention-like artifact label and keeps the artifact URL as a link", () => {
+    const blocks = buildCompletionBlocks(
+      "session-123",
+      {
+        ...BASE_RESPONSE,
+        artifacts: [
+          {
+            type: "pr",
+            url: "https://github.com/octocat/hello-world/pull/7",
+            label: "<!channel> PR",
+            metadata: { number: 7 },
+          },
+        ],
+      },
+      BASE_CONTEXT,
+      "https://app.openinspect.dev"
+    );
+    const created = blocks.find(
+      (block) => block.type === "section" && block.text.text.startsWith("*Created:*")
+    );
+    expect(created?.type === "section" && created.text.text).toContain(
+      "<https://github.com/octocat/hello-world/pull/7|&lt;!channel&gt; PR>"
+    );
+  });
+
+  it("posts finalText as the reply, not the whole turn text", () => {
+    const blocks = build("Narration.\n\nDone: PR #1 ready.", { finalText: "Done: PR #1 ready." });
+    expect(markdownBlocks(blocks)).toEqual([{ type: "markdown", text: "Done: PR #1 ready." }]);
+  });
+
+  it("posts the placeholder when finalText is empty, even if the turn text is not", () => {
+    const blocks = build("Narration only.", { finalText: "" });
+    expect(markdownBlocks(blocks)).toEqual([]);
+    expect(blocks[0]).toEqual({
+      type: "section",
+      text: { type: "mrkdwn", text: "_Agent completed._" },
+    });
+  });
+
+  it("keeps the error in the footer and the View session link on a failed turn", () => {
+    const blocks = build("", { finalText: "", success: false, error: "sandbox boom" });
+    const footer = blocks.find((block) => block.type === "context");
+    expect((footer?.elements as Array<{ text: string }>)[0]?.text).toContain(
+      "Failed: sandbox boom"
+    );
+    expect(ctaText(blocks)).toContain("|View session>");
+  });
+
+  it("never splits a surrogate pair at the cut", () => {
+    for (let at = 1140; at < 1190; at++) {
+      const [response] = markdownBlocks(
+        build("a".repeat(at) + "\u{1F600}" + "b".repeat(300), {
+          finalText: "a".repeat(at) + "\u{1F600}" + "b".repeat(300),
+        })
+      );
+      expect(response.text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+      expect(response.text).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+      expect(response.text.length).toBeLessThanOrEqual(FINAL_REPLY_MAX_CHARS);
+    }
+  });
+
+  it("never cuts a markdown link or a bare URL in half", () => {
+    const url = "https://example.com/a/very/long/path/to/the/document/page";
+    for (let at = 1100; at < 1200; at++) {
+      const text = "a".repeat(at) + ` [docs](${url}) and ${url} end`;
+      const [response] = markdownBlocks(build(text, { finalText: text }));
+      expect(response.text).not.toMatch(/\]\([^)\n]*$/);
+      expect(response.text).not.toMatch(/\]\([^)]*\n\n_Full output/);
+      if (response.text.includes("https://"))
+        expect(response.text).toMatch(
+          /https:\/\/example\.com\/a\/very\/long\/path\/to\/the\/document\/page/
+        );
+      expect(response.text.length).toBeLessThanOrEqual(FINAL_REPLY_MAX_CHARS);
+    }
   });
 
   it("strips broadcast mentions from replies of every length, keeping user mentions", () => {
@@ -330,7 +455,8 @@ it.each(["   ", "<!here>"])(
     expect(blocks.filter((block) => block.type === "markdown")).toEqual([]);
     const texts = blocks
       .filter((block) => block.type === "section")
-      .map((block) => block.text.text);
+      .map((block) => block.text.text)
+      .filter((text) => !text.includes("|View session>"));
     expect(texts).toEqual([":warning: Reconnect in Settings"]);
   }
 );
@@ -342,7 +468,10 @@ it("splits MCP warnings after escaping within Slack's section limit", () => {
     BASE_CONTEXT,
     "https://app.example.com"
   );
-  const texts = blocks.filter((block) => block.type === "section").map((block) => block.text.text);
+  const texts = blocks
+    .filter((block) => block.type === "section")
+    .map((block) => block.text.text)
+    .filter((text) => !text.includes("|View session>"));
   expect(blocks[0]).toEqual({ type: "markdown", text: BASE_RESPONSE.textContent });
   expect(texts.join("")).toBe(`:warning: ${"&amp;".repeat(1000)}`);
   for (const text of texts) expect(text.length).toBeLessThanOrEqual(3000);

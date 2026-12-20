@@ -13,10 +13,15 @@ import type {
 } from "../slack-blocks";
 import {
   escapeMrkdwnText,
-  MARKDOWN_BLOCK_MAX_CHARS,
+  linkCtaBlock,
+  sessionPageUrl,
+  slackLink,
   splitIntoSlackSections,
   stripBroadcastMentions,
+  type SlackLinkCta,
 } from "@open-inspect/shared/slack";
+
+const GITHUB_HOSTS: readonly string[] = ["github.com"];
 
 type CompletionSlackBlock =
   SlackMarkdownBlock | SlackSectionBlock | SlackContextBlock | SlackActionsBlock;
@@ -33,6 +38,10 @@ const STATUS_EMOJI = {
  * Truncation limits.
  */
 const ERROR_FOOTER_LIMIT = 200;
+
+export const FINAL_REPLY_MAX_CHARS = 1200;
+const FULL_OUTPUT_NOTE = "\n\n_Full output in the session._";
+const FENCE = "```";
 
 /**
  * The agent's reply as the message's only `markdown` block. Agents write standard
@@ -52,9 +61,27 @@ const ERROR_FOOTER_LIMIT = 200;
  *   is out of scope here.
  */
 function buildResponseBlock(text: string): SlackMarkdownBlock | null {
-  const [body] = splitIntoSlackSections(stripBroadcastMentions(text), MARKDOWN_BLOCK_MAX_CHARS, 1);
-  if (!body) return null;
-  return { type: "markdown", text: body };
+  const clean = stripBroadcastMentions(text).trim();
+  if (!clean) return null;
+  if (clean.length <= FINAL_REPLY_MAX_CHARS) return { type: "markdown", text: clean };
+  const room = FINAL_REPLY_MAX_CHARS - FULL_OUTPUT_NOTE.length - FENCE.length - 1;
+  const body = cutAtSafeBoundary(clean, room);
+  const fenced = (body.match(/```/g) ?? []).length % 2 === 1 ? `${body}\n${FENCE}` : body;
+  return { type: "markdown", text: fenced.trimEnd() + FULL_OUTPUT_NOTE };
+}
+
+function cutAtSafeBoundary(text: string, limit: number): string {
+  let head = text.slice(0, limit);
+  if (/[\uD800-\uDBFF]$/.test(head)) head = head.slice(0, -1);
+  const lineBreak = head.lastIndexOf("\n");
+  const boundary = lineBreak > limit / 2 ? lineBreak : head.lastIndexOf(" ");
+  if (boundary > limit / 2) head = head.slice(0, boundary);
+  const linkTarget = head.lastIndexOf("](");
+  if (linkTarget !== -1 && head.indexOf(")", linkTarget) === -1) {
+    const linkStart = head.lastIndexOf("[", linkTarget);
+    head = head.slice(0, linkStart === -1 ? linkTarget : linkStart);
+  }
+  return head;
 }
 
 /**
@@ -69,7 +96,7 @@ export function buildCompletionBlocks(
   const blocks: CompletionSlackBlock[] = [];
 
   // 1. Response text
-  const responseBlock = buildResponseBlock(response.textContent);
+  const responseBlock = buildResponseBlock(response.finalText ?? response.textContent);
   if (responseBlock) {
     blocks.push(responseBlock);
   } else if (!response.mcpWarnings?.length) {
@@ -88,7 +115,9 @@ export function buildCompletionBlocks(
       type: "section",
       text: {
         type: "mrkdwn",
-        text: "*Created:*\n" + response.artifacts.map((a) => `- <${a.url}|${a.label}>`).join("\n"),
+        text:
+          "*Created:*\n" +
+          response.artifacts.map((a) => `- ${slackLink(a.label, a.url, GITHUB_HOSTS)}`).join("\n"),
       },
     });
   }
@@ -126,37 +155,27 @@ export function buildCompletionBlocks(
 
   const hasPrArtifact = response.artifacts.some((artifact) => artifact.type === "pr");
   const manualCreatePrUrl = getManualCreatePrUrl(response.artifacts);
-  const actionElements: SlackButtonElement[] = [
-    {
-      type: "button",
-      text: { type: "plain_text", text: "View Session" },
-      url: `${webAppUrl}/session/${sessionId}`,
-      action_id: "view_session",
-    },
+  const links: SlackLinkCta[] = [
+    { label: "View session", url: sessionPageUrl(webAppUrl, sessionId) },
   ];
 
   if (!hasPrArtifact && manualCreatePrUrl) {
-    actionElements.push({
-      type: "button",
-      text: { type: "plain_text", text: "Create PR" },
-      url: manualCreatePrUrl,
-      action_id: "create_pr",
-    });
+    links.push({ label: "Create PR", url: manualCreatePrUrl, hosts: GITHUB_HOSTS });
   }
+  blocks.push(linkCtaBlock(links));
 
+  const buttons: SlackButtonElement[] = [];
   if (response.mcpWarnings?.length) {
-    actionElements.push({
+    buttons.push({
       type: "button",
       text: { type: "plain_text", text: "Your MCP Connections" },
       url: `${webAppUrl}/settings?tab=mcp-connections`,
       action_id: "mcp_connections",
     });
   }
-  // 5. Action buttons
-  blocks.push({
-    type: "actions",
-    elements: actionElements,
-  });
+  if (buttons.length > 0) {
+    blocks.push({ type: "actions", elements: buttons });
+  }
 
   return blocks;
 }

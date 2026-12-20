@@ -105,3 +105,5 @@ export {
   verifyErrorIngest,
 } from "./error-ingest";
 export type { DebugReportContext, DebugReportInput } from "./error-report";
+export { linkCtaBlock, sessionPageUrl, slackLink } from "./link-cta";
+export type { SlackLinkCta } from "./link-cta";

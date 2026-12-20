@@ -54,8 +54,13 @@ export function shouldDeclineReply(
   if (response.artifacts.length > 0) return false;
   if ((response.mediaArtifacts ?? []).length > 0) return false;
 
-  const text = response.textContent.trim();
-  return text === "" || NO_REPLY_PATTERN.test(text);
+  const turnText = response.textContent.trim();
+  const finalReply = (response.finalText ?? "").trim();
+  return turnText === "" || isNoReply(turnText) || isNoReply(finalReply);
+}
+
+function isNoReply(text: string): boolean {
+  return NO_REPLY_PATTERN.test(text);
 }
 
 export type SlackCompletionDeliveryResult =
@@ -173,6 +178,8 @@ export async function processSlackCompletion(
     agentResponse.error = agentResponse.error || job.error;
     if (agentResponse.textContent)
       agentResponse.textContent = redactTokenShapes(agentResponse.textContent);
+    if (agentResponse.finalText)
+      agentResponse.finalText = redactTokenShapes(agentResponse.finalText);
     if (agentResponse.error) agentResponse.error = redactTokenShapes(agentResponse.error);
 
     if (
@@ -224,7 +231,7 @@ export async function processSlackCompletion(
 
     const blocks = buildCompletionBlocks(
       job.sessionId,
-      declined ? { ...agentResponse, textContent: "" } : agentResponse,
+      declined ? { ...agentResponse, textContent: "", finalText: "" } : agentResponse,
       {
         source: "slack",
         channel: job.channel,

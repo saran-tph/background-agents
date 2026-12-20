@@ -229,6 +229,7 @@ export type StoredFileArtifactInfo = MediaArtifactInfo | GeneratedFileArtifactIn
 export interface AgentResponse {
   mcpWarnings?: string[];
   textContent: string;
+  finalText?: string;
   toolCalls: ToolCallSummary[];
   artifacts: ArtifactInfo[];
   /** Media-only compatibility projection of fileArtifacts for older consumers. */

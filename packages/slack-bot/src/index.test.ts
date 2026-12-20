@@ -339,15 +339,8 @@ describe("POST /events", () => {
               tasks: [expect.objectContaining({ title: "Starting work", status: "in_progress" })],
             }),
             expect.objectContaining({
-              type: "actions",
-              elements: expect.arrayContaining([
-                expect.objectContaining({
-                  type: "button",
-                  text: { type: "plain_text", text: "View Session" },
-                  url: "https://app.test/session/session-1",
-                  action_id: "view_session",
-                }),
-              ]),
+              type: "section",
+              text: { type: "mrkdwn", text: "<https://app.test/session/session-1|View session>" },
             }),
           ]),
         }),
@@ -2004,8 +1997,13 @@ describe("POST /events", () => {
 
     function sessionDefaultsNotices(slackFetch: ReturnType<typeof mockSlackFetch>) {
       return slackApiBodies(slackFetch, "chat.postMessage").flatMap((body) =>
-        ((body.blocks ?? []) as Array<{ type: string; elements?: Array<{ text: string }> }>)
-          .filter((block) => block.type === "context")
+        (
+          (body.blocks ?? []) as Array<{
+            type: string;
+            elements?: Array<{ type: string; text: string }>;
+          }>
+        )
+          .filter((block) => block.type === "context" && block.elements?.[0]?.type === "mrkdwn")
           .map((block) => block.elements?.[0]?.text)
       );
     }
@@ -3499,15 +3497,8 @@ describe("POST /interactions", () => {
         text: "Working on it: Starting work",
         blocks: expect.arrayContaining([
           expect.objectContaining({
-            type: "actions",
-            elements: expect.arrayContaining([
-              expect.objectContaining({
-                type: "button",
-                text: { type: "plain_text", text: "View Session" },
-                url: "https://app.test/session/session-1",
-                action_id: "view_session",
-              }),
-            ]),
+            type: "section",
+            text: { type: "mrkdwn", text: "<https://app.test/session/session-1|View session>" },
           }),
         ]),
       }),

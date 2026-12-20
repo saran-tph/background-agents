@@ -1,6 +1,6 @@
 import { getHarnessLabel, type HarnessId } from "@open-inspect/shared/harnesses";
 import { getModelDisplayName } from "@open-inspect/shared/models";
-import { escapeMrkdwnText } from "@open-inspect/shared/slack";
+import { escapeMrkdwnText, sessionPageUrl } from "@open-inspect/shared/slack";
 import { controlPlaneText } from "../control-plane-text";
 import { setAgentSessionStatusBestEffort } from "../activity-status";
 import type { ModelSelection } from "../inline-flags";
@@ -163,7 +163,7 @@ export function buildSessionCard(options: {
   const notices = options.sessionDefaultsNotice ? [options.sessionDefaultsNotice] : [];
   return {
     ...(options.webAppUrl
-      ? { sessionUrl: `${options.webAppUrl}/session/${options.sessionId}` }
+      ? { sessionUrl: sessionPageUrl(options.webAppUrl, options.sessionId) }
       : {}),
     notices,
   };
