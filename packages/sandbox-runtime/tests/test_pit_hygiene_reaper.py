@@ -1,0 +1,136 @@
+from dataclasses import replace
+
+from sandbox_runtime.pit_hygiene.config import HygieneConfig
+from sandbox_runtime.pit_hygiene.procfs import Proc
+from sandbox_runtime.pit_hygiene.reaper import Context, decide, inactivity_reason
+from sandbox_runtime.pit_hygiene.registry import Entry
+
+NOW = 10_000.0
+
+
+def p(pid, ppid, name, cmd=None, started=NOW - 600, pgid=None, rss=10.0, ports=(), cpu=0.0):
+    return Proc(
+        pid=pid,
+        ppid=ppid,
+        pgid=pgid or pid,
+        sid=pgid or pid,
+        name=name,
+        cmdline=tuple(cmd or [name]),
+        started_at=started,
+        cpu_seconds=cpu,
+        rss_mib=rss,
+        listen_ports=frozenset(ports),
+    )
+
+
+def fake_sandbox():
+    rows = [
+        p(1, 0, "init"),
+        p(10, 1, "python", ["python", "-m", "sandbox_runtime.entrypoint"], started=NOW - 5000),
+        p(11, 10, "python", ["python", "-m", "sandbox_runtime.bridge"], started=NOW - 5000),
+        p(12, 11, "claude", ["claude"], started=NOW - 5000),
+        p(13, 12, "bash", ["bash", "-c", "tool call"], started=NOW - 1),
+        p(14, 10, "code-server", ["code-server"], started=NOW - 5000, ports=(8080,)),
+        p(20, 1, "node", ["node", "vite"], started=NOW - 700, ports=(5173,), rss=300),
+        p(21, 1, "node", ["node", "wrangler", "dev"], started=NOW - 700, ports=(8787,), rss=300),
+        p(22, 21, "workerd", ["workerd", "serve"], started=NOW - 700, pgid=21, ports=(8788,), rss=400),
+        p(23, 1, "chrome", ["chrome", "--headless"], started=NOW - 700, rss=500),
+        p(24, 1, "git", ["/usr/bin/git", "push"], started=NOW - 700),
+    ]
+    return {r.pid: r for r in rows}
+
+
+CTX = Context(
+    supervisor_pid=10,
+    bridge_pid=11,
+    harness_pid=12,
+    service_pids=frozenset({14}),
+    baseline=frozenset({1, 10, 11, 12, 14}),
+    registry=(),
+    now=NOW,
+    cpu_rate_cores=0.0,
+    cpu_over_seconds=0.0,
+    own_pid=999,
+)
+
+
+def killed_pids(kills, code=None):
+    return {pid for k in kills if code is None or k.code == code for pid in k.pids}
+
+
+def test_task_end_kills_every_leak_and_spares_the_allowlist():
+    kills = decide(fake_sandbox(), HygieneConfig(), CTX, mode="task_end")
+    killed = killed_pids(kills)
+    assert killed == {20, 21, 22, 23}
+    assert not killed & {1, 10, 11, 12, 13, 14, 24}
+    assert all(k.code == "PROCESS_REAPED" for k in kills)
+
+
+def test_task_end_kills_a_server_still_under_the_harness():
+    rows = fake_sandbox()
+    rows[30] = p(30, 12, "python", ["python", "-m", "http.server", "8000"], started=NOW - 5, ports=(8000,))
+    assert 30 in killed_pids(decide(rows, HygieneConfig(), CTX, mode="task_end"))
+
+
+def test_tick_kills_orphans_after_grace_only():
+    young = fake_sandbox()
+    young[20] = p(20, 1, "node", ["node", "vite"], started=NOW - 30, ports=(5173,))
+    killed = killed_pids(decide(young, HygieneConfig(), CTX, mode="tick"))
+    assert 20 not in killed
+    assert {21, 22, 23} <= killed
+
+
+def test_tick_spares_a_registered_process_inside_its_lifetime():
+    ctx = replace(CTX, registry=(Entry(name="web", port=5173, pid=20, pgid=20, started_at=NOW - 100, max_lifetime_seconds=900, command="vite"),))
+    assert 20 not in killed_pids(decide(fake_sandbox(), HygieneConfig(), ctx, mode="tick"))
+
+
+def test_tick_kills_a_registered_process_past_its_lifetime():
+    ctx = replace(CTX, registry=(Entry(name="web", port=5173, pid=20, pgid=20, started_at=NOW - 901, max_lifetime_seconds=900, command="vite"),))
+    assert 20 in killed_pids(decide(fake_sandbox(), HygieneConfig(), ctx, mode="tick"))
+
+
+def test_workerd_dies_with_its_wrangler_group():
+    kills = decide(fake_sandbox(), HygieneConfig(), CTX, mode="task_end")
+    group = [k for k in kills if 21 in k.pids][0]
+    assert group.pids >= {21, 22} and group.pgid == 21
+
+
+def test_dev_server_cap_kills_oldest_servers_even_inside_lifetime():
+    rows = fake_sandbox()
+    for i, pid in enumerate((30, 31, 32)):
+        rows[pid] = p(pid, 12, "node", ["node", "vite", f"--port={6000 + i}"], started=NOW - 100 * (3 - i), ports=(6000 + i,))
+    ctx = replace(CTX, baseline=frozenset({1, 10, 11, 12, 14, 20, 21, 22, 23, 24}))
+    kills = decide(rows, HygieneConfig(max_dev_servers=2), ctx, mode="tick")
+    assert killed_pids(kills, "PROCESS_BUDGET_EXCEEDED") == {30}
+
+
+def test_memory_budget_kills_the_largest_group():
+    rows = fake_sandbox()
+    rows[40] = p(40, 12, "node", ["node", "build"], started=NOW - 10, rss=4000)
+    ctx = replace(CTX, baseline=frozenset(rows) - {40})
+    kills = decide(rows, HygieneConfig(agent_memory_mib=3072), ctx, mode="tick")
+    assert 40 in killed_pids(kills, "PROCESS_BUDGET_EXCEEDED")
+
+
+def test_cpu_breach_kills_the_top_cpu_group():
+    rows = fake_sandbox()
+    rows[41] = p(41, 12, "node", ["node", "spin"], started=NOW - 200, cpu=900.0)
+    ctx = replace(CTX, baseline=frozenset(rows) - {41}, cpu_rate_cores=3.0, cpu_over_seconds=61.0)
+    kills = decide(rows, HygieneConfig(agent_cpu_cores=1.5, cpu_breach_seconds=60), ctx, mode="tick")
+    assert 41 in killed_pids(kills, "PROCESS_BUDGET_EXCEEDED")
+
+
+def test_never_kills_itself_or_its_children():
+    rows = fake_sandbox()
+    rows[999] = p(999, 12, "python", ["python", "-m", "sandbox_runtime.supervisor"], started=NOW - 900)
+    rows[1000] = p(1000, 999, "ps", ["ps"], started=NOW - 900)
+    killed = killed_pids(decide(rows, HygieneConfig(), CTX, mode="task_end"))
+    assert not killed & {999, 1000}
+
+
+def test_inactivity_needs_heartbeat_or_activity_silence():
+    cfg = HygieneConfig(inactivity_timeout_seconds=900)
+    assert inactivity_reason(NOW, last_heartbeat=NOW - 10, last_activity=NOW - 10, cfg=cfg) is None
+    assert inactivity_reason(NOW, last_heartbeat=NOW - 900, last_activity=NOW - 10, cfg=cfg) == "no_heartbeat"
+    assert inactivity_reason(NOW, last_heartbeat=NOW - 10, last_activity=NOW - 901, cfg=cfg) == "no_activity"

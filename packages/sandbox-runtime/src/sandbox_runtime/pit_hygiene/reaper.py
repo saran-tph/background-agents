@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Literal
+
+from .config import HygieneConfig
+from .procfs import Proc, tree_descendants
+from .registry import Entry
+
+Mode = Literal["task_end", "tick"]
+REAPED = "PROCESS_REAPED"
+BUDGET = "PROCESS_BUDGET_EXCEEDED"
+
+
+@dataclass(frozen=True)
+class Context:
+    supervisor_pid: int
+    bridge_pid: int
+    harness_pid: int
+    service_pids: frozenset[int]
+    baseline: frozenset[int]
+    registry: tuple[Entry, ...]
+    now: float
+    cpu_rate_cores: float
+    cpu_over_seconds: float
+    own_pid: int
+
+
+@dataclass(frozen=True)
+class Kill:
+    pids: frozenset[int]
+    pgid: int | None
+    reason: str
+    code: str
+    names: tuple[str, ...]
+
+
+def inactivity_reason(now: float, *, last_heartbeat: float, last_activity: float, cfg: HygieneConfig) -> str | None:
+    if now - last_heartbeat >= cfg.inactivity_timeout_seconds:
+        return "no_heartbeat"
+    if now - last_activity >= cfg.inactivity_timeout_seconds:
+        return "no_activity"
+    return None
+
+
+def _matches(patterns: tuple[str, ...], proc: Proc) -> bool:
+    text = " ".join(proc.cmdline)
+    return any(re.search(pat, text) for pat in patterns)
+
+
+def _allowed(cfg: HygieneConfig, proc: Proc) -> bool:
+    exe = proc.cmdline[0].rsplit("/", 1)[-1] if proc.cmdline else proc.name
+    return any(re.fullmatch(pat, exe) for pat in cfg.allow_executables) or _matches(cfg.allow_command_patterns, proc)
+
+
+def _ancestors(table: dict[int, Proc], pid: int) -> list[int]:
+    chain: list[int] = []
+    cur = table.get(pid)
+    while cur is not None and cur.ppid in table and cur.ppid not in chain:
+        chain.append(cur.ppid)
+        cur = table[cur.ppid]
+    return chain
+
+
+def _protected(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context) -> set[int]:
+    keep = {1, ctx.supervisor_pid, ctx.bridge_pid, ctx.harness_pid, ctx.own_pid, *ctx.baseline}
+    keep.update(_ancestors(table, ctx.supervisor_pid))
+    for pid in (*ctx.service_pids, ctx.own_pid):
+        keep.add(pid)
+        keep |= tree_descendants(table, pid)
+    keep.update(pid for pid, proc in table.items() if _allowed(cfg, proc))
+    return keep
+
+
+def _is_orphan(table: dict[int, Proc], pid: int, harness_pid: int) -> bool:
+    return harness_pid not in _ancestors(table, pid)
+
+
+def _oldest_first(groups: list[list[Proc]]) -> list[list[Proc]]:
+    return sorted(groups, key=lambda g: min(m.started_at for m in g))
+
+
+def _tick(table: dict[int, Proc], zone: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mark) -> None:
+    registered = {e.pid: e for e in ctx.registry}
+    chosen: set[int] = set()
+
+    def pick(pid: int, reason: str, code: str) -> None:
+        chosen.add(pid)
+        mark(pid, reason, code)
+
+    for pid, pr in zone.items():
+        entry = registered.get(pid)
+        if entry is not None:
+            if ctx.now - entry.started_at >= entry.max_lifetime_seconds:
+                pick(pid, f"lifetime_exceeded:{entry.name}", REAPED)
+            continue
+        if _is_orphan(table, pid, ctx.harness_pid) and ctx.now - pr.started_at >= cfg.reap_grace_seconds:
+            pick(pid, "orphan", REAPED)
+
+    by_group: dict[int, list[Proc]] = {}
+    for pid, pr in zone.items():
+        if pid not in chosen:
+            by_group.setdefault(pr.pgid, []).append(pr)
+
+    def live_groups() -> list[list[Proc]]:
+        return [g for g in by_group.values() if not any(m.pid in chosen for m in g)]
+
+    def over_cap(patterns: tuple[str, ...], cap: int, label: str) -> None:
+        groups = _oldest_first([g for g in live_groups() if any(_matches(patterns, m) for m in g)])
+        for g in groups[: max(0, len(groups) - cap)]:
+            for m in g:
+                pick(m.pid, f"{label}_cap", BUDGET)
+
+    over_cap(cfg.dev_server_patterns, cfg.max_dev_servers, "dev_server")
+    over_cap(cfg.browser_patterns, cfg.max_browsers, "browser")
+
+    port_groups = _oldest_first([g for g in live_groups() if any(m.listen_ports for m in g)])
+    total_ports = sum(len(m.listen_ports) for g in port_groups for m in g)
+    while total_ports > cfg.max_listening_ports and port_groups:
+        g = port_groups.pop(0)
+        total_ports -= sum(len(m.listen_ports) for m in g)
+        for m in g:
+            pick(m.pid, "port_cap", BUDGET)
+
+    remaining = live_groups()
+    if remaining and sum(m.rss_mib for g in remaining for m in g) > cfg.agent_memory_mib:
+        for m in max(remaining, key=lambda g: sum(m.rss_mib for m in g)):
+            pick(m.pid, "memory_budget", BUDGET)
+
+    remaining = live_groups()
+    cpu_breach = ctx.cpu_rate_cores > cfg.agent_cpu_cores and ctx.cpu_over_seconds >= cfg.cpu_breach_seconds
+    if remaining and cpu_breach:
+        for m in max(remaining, key=lambda g: sum(m.cpu_seconds for m in g)):
+            pick(m.pid, "cpu_budget", BUDGET)
+
+
+def _task_end(table: dict[int, Proc], zone: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mark) -> None:
+    registered = {e.pid for e in ctx.registry}
+    for pid, pr in zone.items():
+        if (
+            pid in registered
+            or pr.listen_ports
+            or _is_orphan(table, pid, ctx.harness_pid)
+            or _matches(cfg.dev_server_patterns, pr)
+            or _matches(cfg.browser_patterns, pr)
+        ):
+            mark(pid, "task_end", REAPED)
+
+
+def decide(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mode: Mode) -> list[Kill]:
+    keep = _protected(table, cfg, ctx)
+    zone = {pid: pr for pid, pr in table.items() if pid not in keep}
+    chosen: dict[int, tuple[str, str]] = {}
+
+    def mark(pid: int, reason: str, code: str) -> None:
+        chosen.setdefault(pid, (reason, code))
+
+    (_task_end if mode == "task_end" else _tick)(table, zone, cfg, ctx, mark)
+
+    kills: list[Kill] = []
+    seen: set[int] = set()
+    for pid in sorted(chosen):
+        if pid in seen:
+            continue
+        reason, code = chosen[pid]
+        pgid = table[pid].pgid
+        group = {p.pid for p in table.values() if p.pgid == pgid}
+        whole = pgid in table and not (group & keep)
+        pids = group if whole else {m for m in chosen if table[m].pgid == pgid}
+        kills.append(
+            Kill(
+                pids=frozenset(pids),
+                pgid=pgid if whole else None,
+                reason=reason,
+                code=code,
+                names=tuple(sorted({table[x].name for x in pids})),
+            )
+        )
+        seen |= pids
+    return kills
