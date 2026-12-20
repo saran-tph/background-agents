@@ -50,8 +50,6 @@ def parse_activity(raw: Any) -> Activity | None:
 
 
 class ActivityWriter:
-    """Bridge side: keeps liveness in memory and mirrors each change down a pipe."""
-
     def __init__(self, fd: int | None, clock: Callable[[], float] = time.time) -> None:
         self._fd = fd
         self._clock = clock
@@ -90,8 +88,6 @@ class ActivityWriter:
 
 
 class ActivityReader:
-    """Supervisor side: drains the pipe the bridge writes; the agent never touches a file."""
-
     def __init__(self, fd: int | None) -> None:
         self._fd = fd
         self._partial = b""
