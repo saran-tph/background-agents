@@ -458,7 +458,7 @@ describe("list_models", () => {
       name: "Claude Sonnet 4.6",
       provider: "Anthropic",
       reasoningEfforts: ["low", "medium", "high", "max"],
-      defaultReasoningEffort: "high",
+      defaultReasoningEffort: "medium",
     });
 
     // Efforts are the harness's: Codex never offers the API's no-reasoning mode.
