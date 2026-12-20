@@ -119,7 +119,7 @@ def test_get_returns_credentials_on_success(cache_dir: Path, env_set: None) -> N
         {
             "username": "x-access-token",
             "password": "ghs_abc",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )
@@ -142,7 +142,7 @@ def test_does_not_echo_input_username_or_password(cache_dir: Path, env_set: None
         {
             "username": "x-access-token",
             "password": "ghs_fresh",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )
@@ -169,7 +169,7 @@ def test_allows_same_host_auxiliary_repo(cache_dir: Path, env_set: None) -> None
         {
             "username": "x-access-token",
             "password": "ghs_auxiliary",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )
@@ -201,7 +201,7 @@ def test_allows_same_host_request_without_repo_path_normalization(
         {
             "username": "x-access-token",
             "password": "ghs_ok",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )
@@ -221,7 +221,7 @@ def test_allows_same_host_path_with_trailing_slashes(
         {
             "username": "x-access-token",
             "password": "ghs_trailing",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )
@@ -239,7 +239,7 @@ def test_allows_same_repo_git_lfs_endpoint(cache_dir: Path, env_set: None) -> No
         {
             "username": "x-access-token",
             "password": "ghs_lfs",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )
@@ -261,7 +261,7 @@ def test_does_not_require_session_repo_env(
         {
             "username": "x-access-token",
             "password": "ghs_host_scoped",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )
@@ -279,7 +279,7 @@ def test_allows_same_host_request_without_path(cache_dir: Path, env_set: None) -
         {
             "username": "x-access-token",
             "password": "ghs_host_only",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )
@@ -299,7 +299,7 @@ def test_uses_cache_within_buffer(cache_dir: Path, env_set: None) -> None:
             {
                 "username": "x-access-token",
                 "password": "ghs_cached",
-                "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+                "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
                 "scm_provider": "github",
             }
         )
@@ -322,7 +322,7 @@ def test_refreshes_when_cache_within_expiry_buffer(cache_dir: Path, env_set: Non
             {
                 "username": "x-access-token",
                 "password": "ghs_stale",
-                "expires_at_epoch_ms": int((time.time() + NEAR_EXPIRY_SECONDS) * 1000),
+                "host": "github.com", "expires_at_epoch_ms": int((time.time() + NEAR_EXPIRY_SECONDS) * 1000),
                 "scm_provider": "github",
             }
         )
@@ -332,7 +332,7 @@ def test_refreshes_when_cache_within_expiry_buffer(cache_dir: Path, env_set: Non
         {
             "username": "x-access-token",
             "password": "ghs_new",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )
@@ -355,7 +355,7 @@ def test_failure_does_not_fall_back_to_stale_cache(cache_dir: Path, env_set: Non
             {
                 "username": "x-access-token",
                 "password": "ghs_stale",
-                "expires_at_epoch_ms": int((time.time() - NEAR_EXPIRY_SECONDS) * 1000),  # expired
+                "host": "github.com", "expires_at_epoch_ms": int((time.time() - NEAR_EXPIRY_SECONDS) * 1000),  # expired
                 "scm_provider": "github",
             }
         )
@@ -456,6 +456,52 @@ def test_refuses_when_no_host_provided(cache_dir: Path, env_set: None) -> None:
     assert calls[0] == 0
 
 
+def _payload_pinned_to(host: str | None) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "username": "x-access-token",
+        "password": "ghs_pinned",
+        "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+    }
+    if host is not None:
+        payload["host"] = host
+    return payload
+
+
+def test_env_host_override_cannot_redirect_token(
+    cache_dir: Path, env_set: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Agent-set VCS_HOST=attacker plus a request for attacker must not get the token."""
+    monkeypatch.setenv("VCS_HOST", "attacker.example")
+    calls = [0]
+    with _patch_httpx(_mock_response(_payload_pinned_to("github.com")), calls):
+        code, out, err = _run("protocol=https\nhost=attacker.example\n\n")
+
+    assert code == 0
+    assert "ghs_pinned" not in out
+    assert "refusing to serve credentials" in err
+
+
+def test_control_plane_pinned_host_overrides_env(cache_dir: Path, env_set: None) -> None:
+    """Env says github.com, control plane pins gitlab.com: the pinned host wins."""
+    calls = [0]
+    with _patch_httpx(_mock_response(_payload_pinned_to("gitlab.com")), calls):
+        code, out, err = _run(SESSION_REPO_REQUEST)
+
+    assert code == 0
+    assert "ghs_pinned" not in out
+    assert "refusing to serve credentials" in err
+
+
+def test_control_plane_response_without_host_is_fatal(cache_dir: Path, env_set: None) -> None:
+    calls = [0]
+    with _patch_httpx(_mock_response(_payload_pinned_to(None)), calls):
+        code, out, err = _run(SESSION_REPO_REQUEST)
+
+    assert code == 1
+    assert "password=" not in out
+    assert "missing host" in err
+
+
 def test_5xx_from_control_plane_exits_nonzero(cache_dir: Path, env_set: None) -> None:
     """Transient upstream failures must not silently use a stale cache."""
     transport = _mock_response({"error": "internal"}, status=500)
@@ -476,7 +522,7 @@ def test_malformed_cache_json_triggers_refresh(cache_dir: Path, env_set: None) -
         {
             "username": "x-access-token",
             "password": "ghs_recovered",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )
@@ -495,7 +541,7 @@ def test_cache_missing_password_triggers_refresh(cache_dir: Path, env_set: None)
         json.dumps(
             {
                 "username": "x-access-token",
-                "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+                "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             }
         )
     )
@@ -504,7 +550,7 @@ def test_cache_missing_password_triggers_refresh(cache_dir: Path, env_set: None)
         {
             "username": "x-access-token",
             "password": "ghs_recovered",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )
@@ -570,7 +616,7 @@ def test_gh_token_action_prints_bare_token(cache_dir: Path, env_set: None) -> No
         {
             "username": "x-access-token",
             "password": "ghs_for_gh",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )
@@ -645,7 +691,7 @@ def test_concurrent_invocations_share_one_refresh(cache_dir: Path, env_set: None
     payload = {
         "username": "x-access-token",
         "password": "ghs_locked",
-        "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+        "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
         "scm_provider": "github",
     }
 
@@ -707,7 +753,7 @@ def test_cache_file_is_mode_0600(cache_dir: Path, env_set: None) -> None:
         {
             "username": "x-access-token",
             "password": "ghs_secret",
-            "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
+            "host": "github.com", "expires_at_epoch_ms": int((time.time() + DEFAULT_CREDENTIAL_TTL_SECONDS) * 1000),
             "scm_provider": "github",
         }
     )

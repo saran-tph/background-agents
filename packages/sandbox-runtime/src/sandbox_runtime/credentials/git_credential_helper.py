@@ -116,6 +116,7 @@ def _credentials_from_env() -> dict[str, object] | None:
     return {
         "username": username,
         "password": token,
+        "host": os.environ.get("VCS_HOST", "github.com").strip().lower(),
         "expires_at_epoch_ms": int((time.time() + BUILD_MODE_TOKEN_TTL_SECONDS) * 1000),
     }
 
@@ -171,7 +172,7 @@ def _read_cached() -> dict[str, object] | None:
     if seconds_remaining <= CACHE_REFRESH_BUFFER_SECONDS:
         return None
 
-    if not (cached.get("username") and cached.get("password")):
+    if not (cached.get("username") and cached.get("password") and cached.get("host")):
         return None
 
     return cached
@@ -209,6 +210,9 @@ def _fetch_from_control_plane(endpoint: tuple[str, str, str]) -> dict[str, objec
         # Fail loud rather than cache a credential that _read_cached would
         # immediately reject, which would silently refetch on every git op.
         raise RuntimeError("control plane response has invalid expires_at_epoch_ms")
+    pinned_host = data.get("host")
+    if not isinstance(pinned_host, str) or not pinned_host.strip():
+        raise RuntimeError("control plane response missing host")
     return data
 
 
@@ -329,6 +333,15 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as e:
         _log(f"failed to obtain credentials: {e}")
         return 1
+
+    requested_host = input_lines.get("host", "").strip().lower()
+    pinned_host = str(credentials.get("host", "")).strip().lower()
+    if requested_host != pinned_host:
+        _log(
+            f"refusing to serve credentials: host={requested_host!r} "
+            f"(control plane pins {pinned_host!r})"
+        )
+        return 0
 
     _emit_response(input_lines, credentials)
     return 0

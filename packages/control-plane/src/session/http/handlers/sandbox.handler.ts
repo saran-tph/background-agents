@@ -341,6 +341,7 @@ export class SandboxHandler {
       {
         username: result.username,
         password: result.password,
+        host: result.host,
         expires_at_epoch_ms: result.expiresAtEpochMs,
       },
       {

@@ -2,12 +2,14 @@ import type { InstallationTokenPermissions } from "../auth/github-app";
 import type { CredentialScope, SourceControlProvider } from "../source-control";
 import { SourceControlProviderError } from "../source-control/errors";
 import type { Logger } from "../logger";
+import { scmCloneIdentity } from "../sandbox/sandbox-env";
 
 export type ScmCredentialsResult =
   | {
       ok: true;
       username: string;
       password: string;
+      host: string;
       expiresAtEpochMs: number;
     }
   | { ok: false; status: number; error: string };
@@ -54,6 +56,7 @@ export class ScmCredentialsService {
         ok: true,
         username: auth.username,
         password: auth.password,
+        host: scmCloneIdentity(this.provider.name).host,
         expiresAtEpochMs: auth.expiresAtEpochMs,
       };
     } catch (e) {

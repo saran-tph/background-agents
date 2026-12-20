@@ -52,6 +52,7 @@ describe("ScmCredentialsService", () => {
       ok: true,
       username: "x-access-token",
       password: "ghs_token",
+      host: "github.com",
       expiresAtEpochMs,
     });
     expect(provider.generateCredentialHelperAuth).toHaveBeenCalledWith(credentialScope);
