@@ -33,6 +33,11 @@ from .claude_env import OAUTH_MANAGED_ENV_VAR
 from .codex import CodexHarness, CodexHarnessConfig
 from .opencode import OpencodeHarness
 from .opencode_client import OpenCodeClient
+from .pit_required_skills import (
+    check_required_skills,
+    require_claude_harness,
+    with_required_skills,
+)
 from .tools import ToolServerConfig
 
 if TYPE_CHECKING:
@@ -63,6 +68,7 @@ def build_agent_harness(
     opencode_port: int,
 ) -> AgentHarness:
     """The bridge-half registry: one ``match`` is the whole thing."""
+    require_claude_harness(harness_id.value, os.environ)
     servers = _mcp_servers_from(_session_config_from_env())
 
     def managed(harness: ManagedMcpNativeHarness) -> AgentHarness:
@@ -95,6 +101,7 @@ def build_agent_harness(
             from .claude import ClaudeHarness, ClaudeHarnessConfig
 
             handoff = ClaudeHarnessHandoff.read()
+            check_required_skills(handoff.config_dir, os.environ)
             session_config = _session_config_from_env()
             oauth_managed = bool(os.environ.get(OAUTH_MANAGED_ENV_VAR))
             guidance, claude_md_excludes = _claude_guidance(handoff.workdir, handoff.workspace_dir)
@@ -108,7 +115,9 @@ def build_agent_harness(
                 mcp_servers=_mcp_servers_from(session_config),
                 default_model=str(session_config.get("model") or "claude-sonnet-5-5"),
                 oauth_managed=oauth_managed,
-                system_prompt_append=append_memory(guidance, handoff.config_dir),
+                system_prompt_append=with_required_skills(
+                    append_memory(guidance, handoff.config_dir), os.environ
+                ),
                 tools=ToolServerConfig(
                     control_plane_url=identity.control_plane_url,
                     session_id=identity.session_id,

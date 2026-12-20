@@ -215,7 +215,12 @@ class BootAttach:
         ready_sent = False
         harness = None
         try:
-            harness = self._harness_factory()
+            try:
+                harness = self._harness_factory()
+            except HarnessStartError as error:
+                self._record_fatal_error(str(error))
+                self.log.error("bridge.harness_build_refused", exc=error)
+                raise
             await self._open_harness(harness)
             try:
                 await self._load_session_id(harness)

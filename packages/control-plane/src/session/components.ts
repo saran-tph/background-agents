@@ -1,4 +1,5 @@
 import { SessionMcpContext } from "./mcp-context";
+import { pitPolicyRefusal } from "../pit/enforcement";
 /**
  * Composition root for one session runtime.
  *
@@ -833,6 +834,8 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
       return webAppUrl + "/session/" + sessionId;
     },
     async (input, requestLog) => {
+      const pitRefusal = pitPolicyRefusal(env);
+      if (pitRefusal) return { kind: "error", status: 503, error: pitRefusal };
       const pullRequestService = new SessionPullRequestService({
         repository: sessionCoreRepository,
         artifactRepository,

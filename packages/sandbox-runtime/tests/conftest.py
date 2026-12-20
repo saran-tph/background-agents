@@ -43,6 +43,12 @@ def isolate_sandbox_credentials(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def allow_no_pit_policy(monkeypatch):
+    monkeypatch.setenv("PIT_ALLOW_NO_POLICY", "1")
+    monkeypatch.delenv("PIT_REQUIRED_SKILLS", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def isolate_bedrock_state():
     """The Bedrock credentials live in module state after boot; start each test without."""
     from sandbox_runtime import bedrock_provider

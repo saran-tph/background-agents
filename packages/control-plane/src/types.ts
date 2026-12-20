@@ -62,6 +62,8 @@ export interface EnvConfig {
   GITHUB_BOT_USERNAME: string; // GitHub App bot login used for self-origin checks
   ENABLE_NOOP_PROVIDER?: string; // "true" exposes the noop test model provider
   SCM_PROVIDER?: string; // Source control provider for this deployment (default: github)
+  PIT_REQUIRED_SKILLS?: string;
+  PIT_ALLOW_NO_POLICY?: string;
   WORKER_URL?: string; // Base URL for the worker (for callbacks)
   WEB_APP_URL?: string; // Base URL for the web app (for PR links)
   ALLOWED_USERS?: string;

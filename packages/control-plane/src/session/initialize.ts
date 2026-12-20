@@ -19,6 +19,8 @@ import type { SessionSkillManifestInput } from "./skill-resolution";
 import type { SessionModelProviderAuthInput } from "../model-provider-accounts/provider-auth-contracts";
 import { DEFAULT_BASE_BRANCH } from "../repos/default-branch";
 import { resolveSandboxBackendName } from "../sandbox/provider-name";
+import { HarnessAdmissionError } from "../harness-admission";
+import { checkPitSession, loadEffectiveSkills } from "../pit/enforcement";
 
 const logger = createLogger("session-init");
 
@@ -108,6 +110,10 @@ export async function initializeSession(
   input: SessionInitInput,
   ctx: RequestContext
 ): Promise<{ sessionId: string; status: string }> {
+  const pitRefusal = await checkPitSession(env, { harness: input.harness }, () =>
+    loadEffectiveSkills(ctx.db, input.managedSkills)
+  );
+  if (pitRefusal) throw new HarnessAdmissionError(pitRefusal, 409);
   if (input.participantCanonicalUserId === undefined) {
     throw new Error("Participant canonical identity must be explicit");
   }
