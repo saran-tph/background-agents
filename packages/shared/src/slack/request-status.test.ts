@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { SlackEnvelope } from "@open-inspect/shared/slack";
+import type { SlackEnvelope } from "./client";
 import {
   clearRequestStatus,
   createStatusState,

@@ -1,12 +1,12 @@
+import type { SlackEnvelope } from "./client";
+import { createLogger } from "../logger";
 import {
   resolveStatusEmoji,
   type RequestStatus,
-  type SlackEnvelope,
   type StatusReactionOverrides,
-} from "@open-inspect/shared/slack";
-import { createLogger } from "./logger";
+} from "./status-reactions";
 
-const log = createLogger("request-status");
+const log = createLogger("request-status", {}, "info", "slack-bot");
 
 const MAX_RATELIMIT_WAIT_MS = 10_000;
 const PERMANENT_ADD_ERRORS = new Set([

@@ -162,6 +162,10 @@
       "import": "./dist/slack/index.js",
       "types": "./dist/slack/index.d.ts"
     },
+    "./slack/request-status": {
+      "import": "./dist/slack/request-status.js",
+      "types": "./dist/slack/request-status.d.ts"
+    },
     "./pull-request-tool": {
       "import": "./dist/pull-request-tool.js",
       "types": "./dist/pull-request-tool.d.ts"

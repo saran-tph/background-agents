@@ -1,10 +1,10 @@
-import { addReaction, removeReaction, DEFAULT_STATUS_EMOJI } from "@open-inspect/shared/slack";
+import { addReaction, DEFAULT_STATUS_EMOJI, removeReaction } from "@open-inspect/shared/slack";
 import {
   clearRequestStatus,
   createStatusState,
   setRequestStatus,
   type StatusDeps,
-} from "./request-status";
+} from "@open-inspect/shared/slack/request-status";
 import type { Env } from "./types";
 
 const statusState = createStatusState();
