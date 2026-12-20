@@ -53,6 +53,7 @@ const ENV_CONFIG_KEYS = {
   GITLAB_NAMESPACE: true,
   DEPLOYMENT_NAME: true,
   APP_NAME: true,
+  PIT_POLICY: true,
   GITHUB_BOT_USERNAME: true,
   ENABLE_NOOP_PROVIDER: true,
   SCM_PROVIDER: true,

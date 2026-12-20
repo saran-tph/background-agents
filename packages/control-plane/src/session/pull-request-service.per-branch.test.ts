@@ -86,7 +86,7 @@ function createMockProvider() {
       apiUrl: "https://api.github.com/repos/acme/web/pulls/42",
       lifecycleState: "open" as const,
       isDraft: false,
-      sourceBranch: "open-inspect/session-name-1",
+      sourceBranch: "pit/change-sessio",
       targetBranch: "main",
     })),
     getPullRequest: vi.fn(async (config: { owner: string; name: string; number: number }) => ({
@@ -94,7 +94,7 @@ function createMockProvider() {
       url: `https://github.com/${config.owner}/${config.name}/pull/${config.number}`,
       lifecycleState: "open" as const,
       isDraft: false,
-      headBranch: "open-inspect/session-name-1",
+      headBranch: "pit/change-sessio",
       baseBranch: "main",
       repoOwner: config.owner,
       repoName: config.name,
@@ -305,10 +305,10 @@ describe("per-branch pull requests", () => {
 
   it("creates a new PR from the same head after the existing one merged, despite stale-open metadata", async () => {
     harness.artifacts.push(
-      prArtifact({ id: "artifact-pr-1", number: 7, head: "open-inspect/session-name-1" })
+      prArtifact({ id: "artifact-pr-1", number: 7, head: "pit/change-sessio" })
     );
     vi.mocked(harness.provider.getPullRequest).mockResolvedValue(
-      prSnapshot({ number: 7, head: "open-inspect/session-name-1", lifecycleState: "merged" })
+      prSnapshot({ number: 7, head: "pit/change-sessio", lifecycleState: "merged" })
     );
 
     const result = await harness.service.createPullRequest(createInput());
@@ -356,9 +356,9 @@ describe("per-branch pull requests", () => {
     // The v1 single-PR flow: the agent works on the base branch and the
     // generated session branch carries the PR. A follow-up call must keep
     // updating that PR, not conflict.
-    harness.setSession(createSession({ branch_name: "open-inspect/session-name-1" }));
+    harness.setSession(createSession({ branch_name: "pit/change-sessio" }));
     harness.artifacts.push(
-      prArtifact({ id: "artifact-pr-1", number: 7, head: "open-inspect/session-name-1" })
+      prArtifact({ id: "artifact-pr-1", number: 7, head: "pit/change-sessio" })
     );
 
     const result = await harness.service.createPullRequest(createInput());
@@ -367,10 +367,10 @@ describe("per-branch pull requests", () => {
       kind: "created",
       prNumber: 7,
       updated: true,
-      headBranch: "open-inspect/session-name-1",
+      headBranch: "pit/change-sessio",
     });
     expect(harness.deps.pushBranchToRemote).toHaveBeenCalledWith(
-      expect.objectContaining({ targetBranch: "open-inspect/session-name-1" })
+      expect.objectContaining({ targetBranch: "pit/change-sessio" })
     );
     expect(harness.provider.createPullRequest).not.toHaveBeenCalled();
   });
@@ -421,10 +421,10 @@ describe("per-branch pull requests", () => {
 
   it("heals the stale artifact mirror when the live read shows the PR merged", async () => {
     harness.artifacts.push(
-      prArtifact({ id: "artifact-pr-1", number: 7, head: "open-inspect/session-name-1" })
+      prArtifact({ id: "artifact-pr-1", number: 7, head: "pit/change-sessio" })
     );
     vi.mocked(harness.provider.getPullRequest).mockResolvedValue(
-      prSnapshot({ number: 7, head: "open-inspect/session-name-1", lifecycleState: "merged" })
+      prSnapshot({ number: 7, head: "pit/change-sessio", lifecycleState: "merged" })
     );
 
     await harness.service.createPullRequest(createInput());
@@ -452,7 +452,7 @@ describe("per-branch pull requests", () => {
 
   it("creates a second PR when the head branch differs from the existing PR's", async () => {
     harness.artifacts.push(
-      prArtifact({ id: "artifact-pr-1", number: 1, head: "open-inspect/session-name-1" })
+      prArtifact({ id: "artifact-pr-1", number: 1, head: "pit/change-sessio" })
     );
 
     const result = await harness.service.createPullRequest(
@@ -588,7 +588,7 @@ describe("per-branch pull requests", () => {
 
       expect(result).toMatchObject({ kind: "created", prNumber: 9, updated: true });
       expect(harness.deps.pushBranchToRemote).toHaveBeenCalledWith(
-        expect.objectContaining({ targetBranch: "open-inspect/session-name-1" })
+        expect.objectContaining({ targetBranch: "pit/change-sessio" })
       );
       expect(harness.provider.createPullRequest).not.toHaveBeenCalled();
     });

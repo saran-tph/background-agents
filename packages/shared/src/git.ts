@@ -5,7 +5,21 @@
 /**
  * Branch naming convention for Open-Inspect sessions.
  */
-export const BRANCH_PREFIX = "open-inspect";
+export const BRANCH_PREFIX = "pit";
+
+const SHORT_ID_LENGTH = 6;
+const MAX_SLUG_LENGTH = 40;
+
+function slugFromTitle(title: string | undefined): string {
+  const slug = (title ?? "")
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, MAX_SLUG_LENGTH)
+    .replace(/-+$/, "");
+  return slug || "change";
+}
 
 /**
  * Normalize a git branch name for consistent Open-Inspect branch handling.
@@ -19,11 +33,15 @@ export function normalizeBranchName(branchName: string): string {
  *
  * @param sessionId - Session ID
  * @param title - Optional title for the branch
- * @returns Branch name in format: open-inspect/{session-id}
+ * @returns Branch name in format: pit/{slug}-{shortid}
  */
-export function generateBranchName(sessionId: string, _title?: string): string {
-  // Use just session ID to keep it short and unique
-  return normalizeBranchName(`${BRANCH_PREFIX}/${sessionId}`);
+export function generateBranchName(sessionId: string, title?: string): string {
+  const shortId = sessionId
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "")
+    .slice(0, SHORT_ID_LENGTH)
+    .padEnd(SHORT_ID_LENGTH, "0");
+  return `${BRANCH_PREFIX}/${slugFromTitle(title)}-${shortId}`;
 }
 
 /**
@@ -38,7 +56,8 @@ export function extractSessionIdFromBranch(branchName: string): string | null {
   if (!normalizedBranchName.startsWith(prefix)) {
     return null;
   }
-  return normalizedBranchName.slice(prefix.length);
+  const match = /-([a-z0-9]{6})$/.exec(normalizedBranchName.slice(prefix.length));
+  return match?.[1] ?? null;
 }
 
 /**

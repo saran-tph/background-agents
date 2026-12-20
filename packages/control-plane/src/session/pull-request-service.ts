@@ -6,12 +6,14 @@ import type {
   SessionPullRequestStore,
 } from "../db/session-pull-request-store";
 import type { Logger } from "../logger";
+import type { PitPolicy } from "../pit/policy";
 import {
   normalizeBranchName,
   resolveHeadBranchForPr,
   sanitizeBranchName,
   type ResolveHeadBranchForPrResult,
 } from "../source-control/branch-resolution";
+import { checkPitBase } from "../pit/policy";
 import {
   SourceControlProviderError,
   type SourceControlProvider,
@@ -21,6 +23,7 @@ import {
   type GitPushSpec,
   type PullRequestSnapshot,
 } from "../source-control";
+import { checkPitPushBranch } from "../pit/policy";
 import type { SessionMessenger } from "./messenger";
 import type { PromptingAuthResolution } from "./participant-service";
 import type { ArtifactRepository } from "./artifact-repository";
@@ -161,6 +164,7 @@ export interface PullRequestServiceDeps {
   messenger: SessionMessenger;
   /** Display name used in the PR body footer (e.g. "Created with [name](url)"). */
   appName: string;
+  pitPolicy?: PitPolicy | null;
   /**
    * D1 authority store for session PR records (design §4). The write is
    * best-effort: an upsert failure still leaves the mirror updated.
@@ -271,6 +275,14 @@ export class SessionPullRequestService {
       // Base: requested > the entry's base branch (the row's, or the scalar
       // mirror's for sessions without member rows) > repo default.
       const baseBranch = input.baseBranch || target.baseBranch || repoInfo.defaultBranch;
+      const pitBaseError = checkPitBase(
+        this.deps.pitPolicy ?? null,
+        `${targetRepo.repoOwner}/${targetRepo.repoName}`,
+        baseBranch
+      );
+      if (pitBaseError) {
+        return { kind: "error", status: 400, error: pitBaseError };
+      }
       // The target repo's working branch; member rows written before PR flow
       // existed have a null branch_name while the scalar mirror is set, so
       // the primary falls back to the scalar.
@@ -297,6 +309,14 @@ export class SessionPullRequestService {
           status: 400,
           error: "headBranch must be a valid branch name",
         };
+      }
+      const pitPushError = checkPitPushBranch(
+        this.deps.pitPolicy ?? null,
+        `${targetRepo.repoOwner}/${targetRepo.repoName}`,
+        sanitizedHeadBranch
+      );
+      if (pitPushError) {
+        return { kind: "error", status: 400, error: pitPushError };
       }
 
       // The claim above serializes in-flight creation; this scan catches PRs

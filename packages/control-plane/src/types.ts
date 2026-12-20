@@ -58,6 +58,7 @@ export interface EnvConfig {
   // Variables
   DEPLOYMENT_NAME: string;
   APP_NAME?: string; // Display name for user-visible UI, PR footers, and HTTP User-Agent headers
+  PIT_POLICY?: string;
   GITHUB_BOT_USERNAME: string; // GitHub App bot login used for self-origin checks
   ENABLE_NOOP_PROVIDER?: string; // "true" exposes the noop test model provider
   SCM_PROVIDER?: string; // Source control provider for this deployment (default: github)

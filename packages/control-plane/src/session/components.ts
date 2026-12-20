@@ -23,6 +23,7 @@ import { SessionMcpContext } from "./mcp-context";
  */
 
 import { resolveAppName } from "@open-inspect/shared/app-name";
+import { parsePitPolicy } from "../pit/policy";
 import {
   createProviderConnectionsCache,
   getProviderConnections,
@@ -843,6 +844,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
         pushBranchToRemote: (pushSpec) => pushService.pushBranchToRemote(pushSpec),
         messenger,
         appName: resolveAppName(env),
+        pitPolicy: parsePitPolicy(env.PIT_POLICY),
         sessionPullRequests: sessionPullRequestStore,
         resolveScmSettings: (repo) => resolveScmSettings(db, repo),
       });

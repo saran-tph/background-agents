@@ -21,7 +21,7 @@ function createEvent(
     repositoryId: 9001,
     repoOwner: "acme",
     repoName: "web",
-    branch: "open-inspect/public-session-1",
+    branch: "pit/change-public",
     targetBranch: "main",
     pullRequest:
       factsOverrides === null
@@ -53,7 +53,7 @@ function createRecord(overrides: Partial<SessionPullRequestRecord> = {}): Sessio
     url: "https://github.com/acme/web/pull/7",
     lifecycleState: "open",
     isDraft: false,
-    headBranch: "open-inspect/public-session-1",
+    headBranch: "pit/change-public",
     baseBranch: "main",
     headSha: null,
     providerCreatedAt: null,
@@ -153,7 +153,7 @@ describe("processPullRequestLifecycleEvent", () => {
       url: "https://github.com/acme/web/pull/7",
       lifecycleState: "merged",
       isDraft: false,
-      headBranch: "open-inspect/public-session-1",
+      headBranch: "pit/change-public",
       baseBranch: "main",
       headSha: "abc123",
       providerCreatedAt: null,
@@ -284,7 +284,7 @@ describe("processPullRequestLifecycleEvent", () => {
 
       expect(outcome).toBe("session_not_associated");
       expect(harness.isRepositoryAssociated).toHaveBeenCalledWith(
-        "public-session-1",
+        "public",
         "acme",
         "web"
       );
@@ -308,14 +308,14 @@ describe("processPullRequestLifecycleEvent", () => {
       expect(harness.upsert).toHaveBeenCalledWith(
         expect.objectContaining({
           artifactId: "artifact-repaired",
-          sessionId: "public-session-1",
+          sessionId: "public",
           prNumber: 7,
           lifecycleState: "merged",
           repositoryExternalId: "9001",
         })
       );
       expect(harness.pushSnapshotToSession).toHaveBeenCalledWith(
-        "public-session-1",
+        "public",
         "artifact-repaired",
         expect.objectContaining({ number: 7, lifecycleState: "merged" })
       );
@@ -374,7 +374,7 @@ describe("processPullRequestLifecycleEvent", () => {
         expect.objectContaining({ artifactId: "artifact-match", prNumber: 7 })
       );
       expect(harness.pushSnapshotToSession).toHaveBeenCalledWith(
-        "public-session-1",
+        "public",
         "artifact-match",
         expect.objectContaining({ number: 7 })
       );
