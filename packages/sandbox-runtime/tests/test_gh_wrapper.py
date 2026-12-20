@@ -103,6 +103,7 @@ def test_codex_environment_supports_real_gh_credential_helper(
             {
                 "username": "x-access-token",
                 "password": "synthetic-cached-token",
+                "host": "github.com",
                 "expires_at_epoch_ms": int((time.time() + 3600) * 1000),
             }
         )
