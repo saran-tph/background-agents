@@ -888,6 +888,6 @@ if (isGcChild) {
         await registry.shutdown();
         rmSync(dataDir, { recursive: true, force: true });
       }
-    });
+    }, GC_CHILD_TIMEOUT_MS);
   });
 }
