@@ -24,6 +24,7 @@ import { TeamChannelBindingStore } from "../db/team-channel-bindings";
 import { slackPostGate } from "../authorization/slack-post-gate";
 import { createLogger } from "../logger";
 import { SessionInternalPaths } from "../session/contracts";
+import { outboundSecretValues, redactOutbound } from "../pit/outbound-redaction";
 import { parseSlackOrigin, resolveNotifyThread, type SlackOrigin } from "./pit-slack-thread";
 import { withSessionRuntime } from "./session-route";
 import type { Env } from "../types";
@@ -198,7 +199,9 @@ export async function handleSlackNotify(
     maxLength: RAW_TEXT_INPUT_MAX_LENGTH,
   });
 
-  if (sanitized.text.trim().length === 0) {
+  const postedText = redactOutbound(sanitized.text, outboundSecretValues(env));
+
+  if (postedText.trim().length === 0) {
     logDenial(sessionId, ctx, parsed, audit, "empty_message_after_sanitization");
     return failureResponse(
       "empty_message_after_sanitization",
@@ -247,7 +250,7 @@ export async function handleSlackNotify(
     );
   }
 
-  const sections = splitIntoSlackSections(sanitized.text);
+  const sections = splitIntoSlackSections(postedText);
   const blocks = buildBlocks({
     sections,
     sessionId,
@@ -273,7 +276,7 @@ export async function handleSlackNotify(
   const post = await postBlocks(token, targetChannelId, blocks, {
     thread_ts: thread.threadTs,
     context: `Posted by the agent of session ${sessionId}`,
-    fallbackText: sanitized.text,
+    fallbackText: postedText,
     signal: request.signal,
   });
 
