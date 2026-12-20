@@ -458,6 +458,10 @@ export async function handleCreateSession(
     sandboxSettings,
     spawnSource,
     // Only the GitHub bot's own service principal can mark a review session.
+    pitPart:
+      ctx.principal?.kind === "personal-access-token" && (env.PIT_POLICY ?? "").trim() !== ""
+        ? (body.pitPart ?? null)
+        : null,
     githubReview:
       (spawnSource === "github-bot" && body.githubReview === true) ||
       (ctx.principal?.kind === "personal-access-token" &&
@@ -481,7 +485,7 @@ export async function handleCreateSession(
 
   const resolvedBase =
     repoOwner && repoName
-      ? resolvePitSessionBase(parsePitPolicy(env.PIT_POLICY), `${repoOwner}/${repoName}`, body.branch, input.githubReview === true)
+      ? resolvePitSessionBase(parsePitPolicy(env.PIT_POLICY), `${repoOwner}/${repoName}`, body.branch, input.githubReview === true, input.pitPart ?? null)
       : null;
   const result: CreateSessionResponse = {
     sessionId,

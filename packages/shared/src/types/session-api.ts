@@ -304,6 +304,9 @@ export const createSessionInputSchema = createSessionRequestBaseSchema
     // plane ignores it from other callers.
     githubReview: z.boolean().optional(),
     pitReviewer: z.boolean().optional(),
+    pitPart: z
+      .object({ integrationBranch: z.string().regex(/^pit\/[a-z0-9]+(?:-[a-z0-9]+)*-[a-z0-9]{6}$/) })
+      .optional(),
   })
   .refine(hasMatchingRepositoryIdentifiers, {
     message: "repoOwner and repoName must be provided together",

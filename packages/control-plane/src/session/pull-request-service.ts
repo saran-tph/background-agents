@@ -1,6 +1,6 @@
 import { generateBranchName } from "@open-inspect/shared/git";
 import type { ScmSettings } from "@open-inspect/shared/types/integrations";
-import { checkPitAgentBase } from "../pit/base-policy";
+import { checkPitAgentBase, isPitPartPr, pitIntegrationOf } from "../pit/base-policy";
 import { toDisplayStatus } from "@open-inspect/shared/types/artifacts";
 import type {
   SessionPullRequestRecord,
@@ -210,12 +210,28 @@ export class SessionPullRequestService {
     const memberRow = target.row;
     const isPrimary = target.isPrimary;
     const targetRepo = { repoOwner: target.repoOwner, repoName: target.repoName };
-    const pitAgentBaseError = checkPitAgentBase(
+    const pitPartPr = isPitPartPr(
       this.deps.pitPolicy ?? null,
       `${targetRepo.repoOwner}/${targetRepo.repoName}`,
-      input.baseBranch,
+      input.headBranch,
+      input.baseBranch || target.baseBranch || undefined,
       target.baseBranch
     );
+    if (this.deps.pitPolicy && !pitPartPr && input.headBranch && pitIntegrationOf(input.headBranch) !== null) {
+      return {
+        kind: "error",
+        status: 400,
+        error: "Pull request refused: a part branch may only target its own integration branch",
+      };
+    }
+    const pitAgentBaseError = pitPartPr
+      ? null
+      : checkPitAgentBase(
+          this.deps.pitPolicy ?? null,
+          `${targetRepo.repoOwner}/${targetRepo.repoName}`,
+          input.baseBranch,
+          target.baseBranch
+        );
     if (pitAgentBaseError) {
       return { kind: "error", status: 400, error: pitAgentBaseError };
     }
@@ -286,11 +302,13 @@ export class SessionPullRequestService {
       // Base: requested > the entry's base branch (the row's, or the scalar
       // mirror's for sessions without member rows) > repo default.
       const baseBranch = input.baseBranch || target.baseBranch || repoInfo.defaultBranch;
-      const pitBaseError = checkPitBase(
-        this.deps.pitPolicy ?? null,
-        `${targetRepo.repoOwner}/${targetRepo.repoName}`,
-        baseBranch
-      );
+      const pitBaseError = pitPartPr
+        ? null
+        : checkPitBase(
+            this.deps.pitPolicy ?? null,
+            `${targetRepo.repoOwner}/${targetRepo.repoName}`,
+            baseBranch
+          );
       if (pitBaseError) {
         return { kind: "error", status: 400, error: pitBaseError };
       }

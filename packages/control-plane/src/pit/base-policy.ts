@@ -15,12 +15,22 @@ export function resolvePitSessionBase(
   policy: PitPolicy | null,
   repoSlug: string,
   requested: string | undefined,
-  review: boolean
+  review: boolean,
+  part?: { integrationBranch: string } | null
 ): PitSessionBase {
   if (policy === null || review) return { ok: true, branch: requested };
   const repo = policy.repos[repoSlug.toLowerCase()];
   if (!repo) return { ok: false, message: `Session refused: ${pitLabel(repoSlug)} is not managed by Pit` };
   if (requested === undefined || requested === "") return { ok: true, branch: repo.baseBranch };
+  if (
+    part &&
+    requested === part.integrationBranch &&
+    PIT_BRANCH_RE.test(requested) &&
+    pitIntegrationOf(requested) === null &&
+    !reservedOf(repo).includes(requested.toLowerCase())
+  ) {
+    return { ok: true, branch: requested };
+  }
   const lower = requested.toLowerCase();
   const never = repo.neverTargetBranches.some((b) => b.toLowerCase() === lower);
   const match = repo.allowedBaseBranches.find((b) => b.toLowerCase() === lower);
@@ -43,4 +53,31 @@ export function checkPitAgentBase(
   if (!sessionBase) return `Pull request refused: this session has no base branch for ${repoSlug}`;
   if (agentBase === undefined || agentBase === "" || agentBase === sessionBase) return null;
   return `Pull request refused: the agent may not choose the base; this session targets ${pitLabel(sessionBase)}`;
+}
+
+const PIT_BRANCH_RE = /^pit\/[a-z0-9]+(?:-[a-z0-9]+)*-[a-z0-9]{6}$/;
+const PIT_PART_RE = /^(pit\/[a-z0-9]+(?:-[a-z0-9]+)*)-p([1-9])(b?)-([a-z0-9]{6})$/;
+
+export function pitIntegrationOf(head: string): string | null {
+  const m = PIT_PART_RE.exec(head);
+  if (!m || !PIT_BRANCH_RE.test(head)) return null;
+  const integration = `${m[1]}-${m[4]}`;
+  return PIT_BRANCH_RE.test(integration) ? integration : null;
+}
+
+const reservedOf = (repo: PitPolicy["repos"][string]): string[] =>
+  [...repo.protectedBranches, ...repo.neverTargetBranches, repo.baseBranch, ...repo.allowedBaseBranches].map((b) => b.toLowerCase());
+
+export function isPitPartPr(
+  policy: PitPolicy | null,
+  repoSlug: string,
+  head: string | undefined,
+  base: string | undefined,
+  sessionBase: string | null | undefined
+): boolean {
+  if (policy === null || !head || !base || !sessionBase) return false;
+  const repo = policy.repos[repoSlug.toLowerCase()];
+  if (!repo || pitIntegrationOf(head) !== base) return false;
+  if (reservedOf(repo).includes(base.toLowerCase()) || pitIntegrationOf(base) !== null) return false;
+  return sessionBase === base || repo.allowedBaseBranches.includes(sessionBase);
 }

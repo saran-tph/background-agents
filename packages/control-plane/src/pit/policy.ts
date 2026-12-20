@@ -9,6 +9,12 @@ export const PIT_REVIEWER_CREDENTIAL_PERMISSIONS = {
   metadata: "read",
 } as const;
 
+export const PIT_FIXER_CREDENTIAL_PERMISSIONS = {
+  contents: "write",
+  pull_requests: "read",
+  metadata: "read",
+} as const;
+
 export interface PitRepoPolicy {
   baseBranch: string;
   protectedBranches: string[];

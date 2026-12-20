@@ -24,7 +24,11 @@ import { pitPolicyRefusal } from "../pit/enforcement";
  */
 
 import { resolveAppName } from "@open-inspect/shared/app-name";
-import { PIT_REVIEWER_CREDENTIAL_PERMISSIONS, parsePitPolicy } from "../pit/policy";
+import {
+  PIT_FIXER_CREDENTIAL_PERMISSIONS,
+  PIT_REVIEWER_CREDENTIAL_PERMISSIONS,
+  parsePitPolicy,
+} from "../pit/policy";
 import {
   createProviderConnectionsCache,
   getProviderConnections,
@@ -777,7 +781,11 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
       sourceControlProvider(),
       requestLog,
       () => resolveCredentialScope(getPublicSessionId()),
-      reviewer ? PIT_REVIEWER_CREDENTIAL_PERMISSIONS : undefined
+      reviewer
+        ? PIT_REVIEWER_CREDENTIAL_PERMISSIONS
+        : parsePitPolicy(env.PIT_POLICY) !== null
+          ? PIT_FIXER_CREDENTIAL_PERMISSIONS
+          : undefined
     ).getCredentials();
   };
 

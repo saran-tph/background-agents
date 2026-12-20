@@ -91,6 +91,7 @@ export interface SessionInitInput {
   automationRunId?: string | null;
   /** The GitHub bot started this session to submit a PR review; see `SessionIndexStore.isGitHubReview`. */
   githubReview?: boolean;
+  pitPart?: { integrationBranch: string } | null;
   /** Memory selection, resolved for a root session or copied from the parent. */
   memory: SessionMemoryPin;
   /** Managed skills, resolved for a root session or copied from the parent. */
@@ -137,7 +138,8 @@ export async function initializeSession(
         parsePitPolicy(env.PIT_POLICY),
         `${input.repoOwner}/${input.repoName}`,
         input.branch ?? undefined,
-        input.githubReview === true
+        input.githubReview === true,
+        input.pitPart ?? null
       )
     : null;
   if (pitBase && !pitBase.ok) throw new HarnessAdmissionError(pitBase.message, 400, "pit_base_not_allowed");
