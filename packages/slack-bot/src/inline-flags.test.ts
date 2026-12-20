@@ -160,7 +160,7 @@ describe("normalizeModelSelection", () => {
     ).toEqual({ model: "anthropic/claude-sonnet-4-6", reasoningEffort: "high" });
     expect(
       normalizeModelSelection({ model: "anthropic/claude-sonnet-4-6", reasoningEffort: "ultra" })
-    ).toEqual({ model: "anthropic/claude-sonnet-4-6", reasoningEffort: "high" });
+    ).toEqual({ model: "anthropic/claude-sonnet-4-6", reasoningEffort: "medium" });
   });
 });
 

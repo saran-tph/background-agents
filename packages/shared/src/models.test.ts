@@ -529,16 +529,18 @@ describe("model utilities", () => {
     expect(supportsReasoning("invalid")).toBe(false);
 
     expect(getDefaultReasoningEffort("anthropic/claude-haiku-4-5")).toBe("max");
-    expect(getDefaultReasoningEffort("anthropic/claude-sonnet-4-6")).toBe("high");
-    expect(getDefaultReasoningEffort("anthropic/claude-opus-4-8")).toBe("high");
-    expect(getDefaultReasoningEffort("anthropic/claude-sonnet-5")).toBe("high");
-    expect(getDefaultReasoningEffort("anthropic/claude-sonnet-5-5")).toBe("high");
-    expect(getDefaultReasoningEffort("anthropic/claude-opus-5")).toBe("high");
-    expect(getDefaultReasoningEffort("anthropic/claude-opus-5-5")).toBe("high");
-    expect(getDefaultReasoningEffort("anthropic/claude-fable-5")).toBe("high");
-    expect(getDefaultReasoningEffort("anthropic/claude-fable-5-1")).toBe("high");
-    expect(getDefaultReasoningEffort("anthropic/claude-fable-5-2")).toBe("high");
-    expect(getDefaultReasoningEffort("anthropic/claude-haiku-5-5")).toBe("high");
+    expect(getDefaultReasoningEffort("anthropic/claude-sonnet-4-6")).toBe("medium");
+    expect(getDefaultReasoningEffort("anthropic/claude-opus-4-8")).toBe("medium");
+    expect(getDefaultReasoningEffort("anthropic/claude-sonnet-5")).toBe("medium");
+    expect(getDefaultReasoningEffort("anthropic/claude-sonnet-5-5")).toBe("medium");
+    expect(getDefaultReasoningEffort("anthropic/claude-opus-5")).toBe("medium");
+    expect(getDefaultReasoningEffort("anthropic/claude-opus-5-5")).toBe("medium");
+    expect(getDefaultReasoningEffort("anthropic/claude-fable-5")).toBe("medium");
+    expect(getDefaultReasoningEffort("anthropic/claude-fable-5-1")).toBe("medium");
+    expect(getDefaultReasoningEffort("anthropic/claude-fable-5-2")).toBe("medium");
+    expect(getDefaultReasoningEffort("anthropic/claude-haiku-5-5")).toBe("medium");
+    expect(isValidReasoningEffort("anthropic/claude-haiku-5-5", "high")).toBe(true);
+    expect(getDefaultReasoningEffort("anthropic/claude-haiku-4-5")).toBe("max");
     expect(getDefaultReasoningEffort("openai/gpt-5.3-codex")).toBeUndefined();
     expect(getDefaultReasoningEffort("openai/gpt-5.5")).toBeUndefined();
     expect(getDefaultReasoningEffort("openai/gpt-5.6-sol")).toBe("medium");
@@ -555,27 +557,27 @@ describe("model utilities", () => {
     });
     expect(getReasoningConfig("anthropic/claude-sonnet-4-6")).toEqual({
       efforts: ["low", "medium", "high", "max"],
-      default: "high",
+      default: "medium",
     });
     expect(getReasoningConfig("anthropic/claude-sonnet-5")).toEqual({
       efforts: ["low", "medium", "high", "xhigh", "max"],
-      default: "high",
+      default: "medium",
     });
     expect(getReasoningConfig("anthropic/claude-sonnet-5-5")).toEqual({
       efforts: ["low", "medium", "high", "xhigh", "max"],
-      default: "high",
+      default: "medium",
     });
     expect(getReasoningConfig("anthropic/claude-opus-4-8")).toEqual({
       efforts: ["low", "medium", "high", "xhigh", "max"],
-      default: "high",
+      default: "medium",
     });
     expect(getReasoningConfig("anthropic/claude-opus-5")).toEqual({
       efforts: ["low", "medium", "high", "xhigh", "max"],
-      default: "high",
+      default: "medium",
     });
     expect(getReasoningConfig("anthropic/claude-opus-5-5")).toEqual({
       efforts: ["low", "medium", "high", "xhigh", "max"],
-      default: "high",
+      default: "medium",
     });
     for (const model of [
       "anthropic/claude-haiku-5-5",
@@ -584,7 +586,7 @@ describe("model utilities", () => {
     ]) {
       expect(getReasoningConfig(model)).toEqual({
         efforts: ["low", "medium", "high", "xhigh", "max"],
-        default: "high",
+        default: "medium",
       });
     }
     expect(getReasoningConfig("openai/gpt-5.4")).toEqual({

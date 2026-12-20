@@ -68,14 +68,14 @@ export const MODEL_CATALOG = [
         description: "Latest Haiku, fast and efficient",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
         id: "anthropic/claude-sonnet-4-6",
         name: "Claude Sonnet 4.6",
         description: "Balanced, fast coding",
-        reasoning: { efforts: ["low", "medium", "high", "max"], default: "high" },
+        reasoning: { efforts: ["low", "medium", "high", "max"], default: "medium" },
       },
       {
         id: "anthropic/claude-sonnet-5",
@@ -83,7 +83,7 @@ export const MODEL_CATALOG = [
         description: "Balanced performance, adaptive thinking",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
@@ -93,14 +93,14 @@ export const MODEL_CATALOG = [
         default: true,
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
         id: "anthropic/claude-opus-4-6",
         name: "Claude Opus 4.6",
         description: "Most capable, adaptive thinking",
-        reasoning: { efforts: ["low", "medium", "high", "max"], default: "high" },
+        reasoning: { efforts: ["low", "medium", "high", "max"], default: "medium" },
       },
       {
         id: "anthropic/claude-opus-4-7",
@@ -108,7 +108,7 @@ export const MODEL_CATALOG = [
         description: "Most capable, adaptive thinking",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
@@ -117,7 +117,7 @@ export const MODEL_CATALOG = [
         description: "Most capable, adaptive thinking",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
@@ -126,7 +126,7 @@ export const MODEL_CATALOG = [
         description: "Most capable, adaptive thinking",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
@@ -135,7 +135,7 @@ export const MODEL_CATALOG = [
         description: "Latest Opus, long-running agentic coding",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
@@ -144,7 +144,7 @@ export const MODEL_CATALOG = [
         description: "Most powerful, new tier above Opus",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
@@ -153,7 +153,7 @@ export const MODEL_CATALOG = [
         description: "Demanding reasoning and long-horizon agentic work",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
@@ -162,7 +162,7 @@ export const MODEL_CATALOG = [
         description: "Latest Fable, demanding reasoning and agentic work",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
     ],
@@ -659,7 +659,7 @@ export const MODEL_CATALOG = [
         description: "Fast and efficient, on Google Vertex AI",
         reasoning: {
           efforts: ["none", "low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
@@ -668,7 +668,7 @@ export const MODEL_CATALOG = [
         description: "Balanced and intelligent, on Google Vertex AI",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
@@ -677,7 +677,7 @@ export const MODEL_CATALOG = [
         description: "Long-running agentic coding, on Google Vertex AI",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
@@ -686,7 +686,7 @@ export const MODEL_CATALOG = [
         description: "Demanding reasoning and long-horizon agentic work, on Google Vertex AI",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
@@ -695,7 +695,7 @@ export const MODEL_CATALOG = [
         description: "Most capable Claude, on Google Vertex AI",
         reasoning: {
           efforts: ["low", "medium", "high", "xhigh", "max"],
-          default: "high",
+          default: "medium",
         },
       },
       {
