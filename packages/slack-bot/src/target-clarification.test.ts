@@ -38,7 +38,8 @@ import {
   resolveTargetValue,
   targetPickerBlockId,
   targetQuickPickBlockId,
-  targetSelectedText,
+  targetLaunchFailedText,
+  targetStartingText,
 } from "./target-clarification";
 
 const REQUEST_ID = "00000000-0000-4000-8000-000000000001";
@@ -354,47 +355,79 @@ describe("getTargetClarificationOptions", () => {
 });
 
 describe("buildTargetClarificationBlocks", () => {
-  it("renders an inline picker when the target list fits in Slack's static option limit", () => {
-    const repos = [repo("acme/web"), repo("acme/api")];
+  it("renders one button per target and no dropdown when the catalog fits the buttons", () => {
     const blocks = buildTargetClarificationBlocks(
       "could not tell which repo",
       undefined,
+      { repos: [repo("acme/web"), repo("acme/api")], environments: [] },
+      REQUEST_ID
+    );
+
+    expect(blocks).toMatchObject([
+      { type: "section", text: { text: expect.stringContaining("could not tell which repo") } },
+      {
+        type: "actions",
+        block_id: targetQuickPickBlockId(REQUEST_ID),
+        elements: [
+          { type: "button", text: { text: "web" }, value: "acme/web" },
+          { type: "button", text: { text: "api" }, value: "acme/api" },
+          { type: "button", text: { text: "No repository" }, value: NO_REPOSITORY_TARGET_VALUE },
+        ],
+      },
+    ]);
+    expect(JSON.stringify(blocks)).not.toContain("static_select");
+    expect(JSON.stringify(blocks)).not.toContain("external_select");
+  });
+
+  it("puts the classifier's alternatives first among the buttons", () => {
+    const blocks = buildTargetClarificationBlocks(
+      "maybe one of these",
+      [repoTarget("acme/api"), repoTarget("acme/web")],
+      { repos: [repo("acme/web"), repo("acme/api"), repo("acme/docs")], environments: [] },
+      REQUEST_ID
+    );
+
+    expect(blocks).toHaveLength(2);
+    expect(blocks[1]).toMatchObject({
+      type: "actions",
+      elements: [
+        { value: "acme/api" },
+        { value: "acme/web" },
+        { value: "acme/docs" },
+        { value: NO_REPOSITORY_TARGET_VALUE },
+      ],
+    });
+  });
+
+  it("renders only the dropdown, with no buttons, once the targets exceed the button limit", () => {
+    const repos = Array.from({ length: MAX_TARGET_QUICK_PICKS + 1 }, (_, idx) =>
+      repo(`acme/repo-${idx}`)
+    );
+    const blocks = buildTargetClarificationBlocks(
+      "one of these",
+      [repoTarget("acme/repo-0")],
       { repos, environments: [] },
       REQUEST_ID
     );
 
     expect(blocks).toHaveLength(2);
+    expect(blocks[1]).toMatchObject({
+      type: "section",
+      block_id: targetPickerBlockId(REQUEST_ID),
+      text: { text: "Which target should I use?" },
+      accessory: { type: "static_select", action_id: SELECT_TARGET_ACTION_ID },
+    });
     expect(blocks.some((block) => block.type === "actions")).toBe(false);
-    expect(blocks).toMatchObject([
-      { type: "section", text: { text: expect.stringContaining("could not tell which repo") } },
-      {
-        type: "section",
-        block_id: targetPickerBlockId(REQUEST_ID),
-        text: { text: "Which target should I use?" },
-        accessory: {
-          type: "static_select",
-          action_id: SELECT_TARGET_ACTION_ID,
-          placeholder: { type: "plain_text", text: "Select a target" },
-          options: [
-            {
-              text: { type: "plain_text", text: "No repository" },
-              value: NO_REPOSITORY_TARGET_VALUE,
-            },
-            { text: { type: "plain_text", text: "web" }, value: "acme/web" },
-            { text: { type: "plain_text", text: "api" }, value: "acme/api" },
-          ],
-        },
-      },
-    ]);
   });
 
-  it("groups the inline picker when environments exist", () => {
-    const repos = [repo("acme/web")];
-    const environments = [environment("env_abc123", "full-stack")];
+  it("groups the dropdown when environments exist and the targets exceed the button limit", () => {
+    const repos = Array.from({ length: MAX_TARGET_QUICK_PICKS }, (_, idx) =>
+      repo(`acme/repo-${idx}`)
+    );
     const blocks = buildTargetClarificationBlocks(
       "unsure",
       undefined,
-      { repos, environments },
+      { repos, environments: [environment("env_abc123", "full-stack")] },
       REQUEST_ID
     );
 
@@ -403,20 +436,14 @@ describe("buildTargetClarificationBlocks", () => {
       {
         type: "section",
         block_id: targetPickerBlockId(REQUEST_ID),
-        text: { text: "Which target should I use?" },
         accessory: {
           type: "static_select",
-          action_id: SELECT_TARGET_ACTION_ID,
-          placeholder: { type: "plain_text", text: "Select a target" },
           option_groups: [
             {
               label: { type: "plain_text", text: "Environments" },
               options: [expect.objectContaining({ value: "env:env_abc123" })],
             },
-            {
-              label: { type: "plain_text", text: "Repositories" },
-              options: [expect.objectContaining({ value: "acme/web" })],
-            },
+            { label: { type: "plain_text", text: "Repositories" } },
             {
               label: { type: "plain_text", text: "Other" },
               options: [expect.objectContaining({ value: NO_REPOSITORY_TARGET_VALUE })],
@@ -427,46 +454,7 @@ describe("buildTargetClarificationBlocks", () => {
     ]);
   });
 
-  it("renders ranked quick-pick buttons above the picker when alternatives exist", () => {
-    const repos = [repo("acme/web"), repo("acme/api"), repo("acme/docs")];
-    const blocks = buildTargetClarificationBlocks(
-      "maybe one of these",
-      [repoTarget("acme/web"), repoTarget("acme/api")],
-      { repos, environments: [] },
-      REQUEST_ID
-    );
-
-    expect(blocks).toHaveLength(3);
-    expect(blocks).toMatchObject([
-      { type: "section" },
-      {
-        type: "actions",
-        block_id: targetQuickPickBlockId(REQUEST_ID),
-        elements: [
-          {
-            type: "button",
-            action_id: quickPickActionId(0),
-            text: { type: "plain_text", text: "web" },
-            value: "acme/web",
-          },
-          {
-            type: "button",
-            action_id: quickPickActionId(1),
-            text: { type: "plain_text", text: "api" },
-            value: "acme/api",
-          },
-        ],
-      },
-      {
-        type: "section",
-        block_id: targetPickerBlockId(REQUEST_ID),
-        text: { text: "Or choose another target:" },
-        accessory: { type: "static_select", action_id: SELECT_TARGET_ACTION_ID },
-      },
-    ]);
-  });
-
-  it("uses target-neutral copy when an environment is among the alternatives", () => {
+  it("offers an environment alternative as a button", () => {
     const blocks = buildTargetClarificationBlocks(
       "one of these",
       [repoTarget("acme/web"), environmentTarget("env_abc123", "full-stack")],
@@ -474,13 +462,9 @@ describe("buildTargetClarificationBlocks", () => {
       REQUEST_ID
     );
 
-    expect(blocks[0]).toMatchObject({
-      type: "section",
-      text: { text: expect.stringContaining("which target") },
-    });
-    expect(blocks[2]).toMatchObject({
-      type: "section",
-      text: { text: "Or choose another target:" },
+    expect(blocks[1]).toMatchObject({
+      type: "actions",
+      elements: expect.arrayContaining([expect.objectContaining({ value: "env:env_abc123" })]),
     });
   });
 
@@ -519,10 +503,8 @@ describe("buildTargetClarificationBlocks", () => {
     );
 
     expect(blocks[1]).toMatchObject({
-      accessory: {
-        type: "static_select",
-        options: [expect.objectContaining({ value: NO_REPOSITORY_TARGET_VALUE })],
-      },
+      type: "actions",
+      elements: [{ value: NO_REPOSITORY_TARGET_VALUE }],
     });
     expect(blocks[0]).toMatchObject({
       text: { text: expect.stringContaining("if you expected other targets") },
@@ -530,18 +512,32 @@ describe("buildTargetClarificationBlocks", () => {
   });
 });
 
-describe("targetSelectedText", () => {
+describe("targetStartingText", () => {
   it("names the chosen repository", () => {
-    expect(targetSelectedText(repoTarget("acme/web"))).toBe("Using *acme/web*");
+    expect(targetStartingText(repoTarget("acme/web"))).toBe("Starting on *acme/web*");
+  });
+
+  it("names the requested base branch when one was given", () => {
+    expect(targetStartingText(repoTarget("acme/web"), "main")).toBe(
+      "Starting on *acme/web* (main)"
+    );
   });
 
   it("names the no-repository choice", () => {
-    expect(targetSelectedText(noRepositoryTarget)).toBe("Using *No repository*");
+    expect(targetStartingText(noRepositoryTarget)).toBe("Starting on *No repository*");
   });
 
   it("escapes an environment name so it cannot render as a mention", () => {
-    expect(targetSelectedText(environmentTarget("env_1", "<!channel> staging"))).toBe(
-      "Using *&lt;!channel&gt; staging*"
+    expect(targetStartingText(environmentTarget("env_1", "<!channel> staging"))).toBe(
+      "Starting on *&lt;!channel&gt; staging*"
+    );
+  });
+});
+
+describe("targetLaunchFailedText", () => {
+  it("tells the user to send the request again", () => {
+    expect(targetLaunchFailedText(repoTarget("acme/web"))).toBe(
+      "Couldn't start on *acme/web*. Send the request again."
     );
   });
 });

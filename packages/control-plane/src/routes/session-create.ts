@@ -27,6 +27,7 @@ import { resolveEnvironmentTarget, resolveSessionRepositories } from "../repos/r
 import { resolveScmProviderFromEnv } from "../source-control";
 import { EnvironmentStore } from "../db/environments";
 import { IntegrationSettingsStore } from "../db/integration-settings";
+import { SessionIndexStore } from "../db/session-index";
 import { UserStore } from "../db/user-store";
 import { TeamMembershipStore } from "../db/team-memberships";
 import { createLogger } from "../logger";
@@ -51,6 +52,7 @@ import { getModelProviderId } from "@open-inspect/shared/models";
 import type { ModelProviderSelections } from "@open-inspect/shared/types/provider-accounts";
 import { isPitJanitor, resolvePitSessionBase } from "../pit/base-policy";
 import { parsePitPolicy } from "../pit/policy";
+import { claimSessionCreate, releaseSessionCreate } from "../db/session-create-guards";
 import { authorizeEnvironmentTarget, authorizeSessionTarget } from "./session-target-authorization";
 import { resolveCreationOwnerTeam, teamRequiredResponse } from "./team-ownership";
 import {
@@ -430,6 +432,30 @@ export async function handleCreateSession(
     includePersonalMemories: personalMemoryInclusion(ctx, spawnSource, body),
   });
 
+  const createGuardKeys = {
+    idempotencyKey: body.idempotencyKey ? `${resolvedUserId}:${body.idempotencyKey}` : undefined,
+    threadKey: spawnSource === "slack-bot" ? body.threadKey : undefined,
+  };
+  const claim = await claimSessionCreate(ctx.db, {
+    ...createGuardKeys,
+    forceNew: spawnSource === "slack-bot" && body.forceNew === true,
+    sessionId,
+    now: Date.now(),
+  });
+  if (claim.kind === "deduplicated") {
+    return json({ sessionId: claim.sessionId, status: "created", deduplicated: true }, 200);
+  }
+  if (claim.kind === "thread_active") {
+    return json(
+      {
+        error: "A session is already running in this Slack thread.",
+        code: "thread_session_active",
+        sessionId: claim.sessionId,
+      },
+      409
+    );
+  }
+
   const input: SessionInitInput = {
     memory: resolvedPin(memorySelection),
     ownerTeamId: teamId,
@@ -470,6 +496,16 @@ export async function handleCreateSession(
   try {
     await initializeSession(env, input, ctx);
   } catch (e) {
+    await releaseSessionCreate(ctx.db, { ...createGuardKeys, sessionId });
+    try {
+      await new SessionIndexStore(ctx.db).updateStatus(sessionId, "failed");
+    } catch (markError) {
+      logger.error("Failed to mark session failed after init error", {
+        session_id: sessionId,
+        error: markError instanceof Error ? markError.message : String(markError),
+        trace_id: ctx.trace_id,
+      });
+    }
     if (e instanceof HarnessAdmissionError) return harnessErrorResponse(e);
     logger.error("Failed to initialize session", {
       error: e instanceof Error ? e.message : String(e),
@@ -481,7 +517,13 @@ export async function handleCreateSession(
 
   const resolvedBase =
     repoOwner && repoName
-      ? resolvePitSessionBase(parsePitPolicy(env.PIT_POLICY), `${repoOwner}/${repoName}`, body.branch, input.githubReview === true, input.pitPart ?? null)
+      ? resolvePitSessionBase(
+          parsePitPolicy(env.PIT_POLICY),
+          `${repoOwner}/${repoName}`,
+          body.branch,
+          input.githubReview === true,
+          input.pitPart ?? null
+        )
       : null;
   const result: CreateSessionResponse = {
     sessionId,

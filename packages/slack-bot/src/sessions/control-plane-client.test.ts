@@ -242,6 +242,39 @@ describe("control plane client request payloads", () => {
     expect(parseRequestBody(fetch)).not.toHaveProperty("visibility");
   });
 
+  it("sends the launch idempotency key and thread key with the create", async () => {
+    const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      okJson({ sessionId: "s1", status: "created", deduplicated: true })
+    );
+    const result = await createSession(makeEnv(fetch), {
+      target,
+      harness: "opencode",
+      model: TEST_MODELS.default,
+      idempotencyKey: "slack:C123:111.222:sel-1",
+      threadKey: "slack:C123:111.222",
+    });
+    expect(parseRequestBody(fetch)).toMatchObject({
+      idempotencyKey: "slack:C123:111.222:sel-1",
+      threadKey: "slack:C123:111.222",
+    });
+    expect(result).toMatchObject({ sessionId: "s1", deduplicated: true });
+  });
+
+  it("omits the guard fields when the launch sends none", async () => {
+    const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      okJson({ sessionId: "s1", status: "created" })
+    );
+    await createSession(makeEnv(fetch), {
+      target,
+      harness: "opencode",
+      model: TEST_MODELS.default,
+    });
+    const body = parseRequestBody(fetch);
+    expect(body).not.toHaveProperty("idempotencyKey");
+    expect(body).not.toHaveProperty("threadKey");
+    expect(body).not.toHaveProperty("forceNew");
+  });
+
   it.each([true, undefined])(
     "marks a direct message only when asked (%s)",
     async (directMessage) => {

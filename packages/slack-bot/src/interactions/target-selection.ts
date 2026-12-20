@@ -21,13 +21,18 @@ import {
   getPendingRequest,
 } from "../pending-requests/pending-request-store";
 import {
+  ALREADY_STARTING,
   loadAuthoritativeSlackLaunchSettings,
   announceLaunchedSession,
   startSessionAndSendPrompt,
   type SlackLaunchSettings,
 } from "../sessions/session-launcher";
-import { resolveTargetValue, targetSelectedText } from "../target-clarification";
-import { targetId, type SlackSessionTarget } from "../targets";
+import {
+  resolveTargetValue,
+  targetLaunchFailedText,
+  targetStartingText,
+} from "../target-clarification";
+import { targetId } from "../targets";
 import type { BackgroundTaskScheduler, Env } from "../types";
 import { resolveSlackActorIdentity } from "../user-identity";
 import { hasInlinePromptOptions } from "@open-inspect/shared/inline-prompt-flags";
@@ -45,25 +50,14 @@ interface TargetSelectionRequest {
   selectionSource: "picker" | "quick_pick";
 }
 
-/**
- * Replace the clarification message with a record of the chosen target so its
- * picker and quick-pick buttons stop inviting a second selection. Passing no
- * `blocks` is load-bearing — that is what removes them. Best effort: a failed
- * update leaves a stale picker, which must not fail a launched session.
- */
-async function retireTargetClarificationPrompt(
+async function replaceTargetClarificationPrompt(
   env: Env,
   channel: string,
   messageTs: string,
-  target: SlackSessionTarget,
+  text: string,
   traceId: string | undefined
 ): Promise<void> {
-  const result = await updateMessage(
-    env.SLACK_BOT_TOKEN,
-    channel,
-    messageTs,
-    targetSelectedText(target)
-  );
+  const result = await updateMessage(env.SLACK_BOT_TOKEN, channel, messageTs, text);
   if (!result.ok) {
     log.warn("slack.target_clarification.retire_failed", {
       trace_id: traceId,
@@ -274,15 +268,20 @@ export async function handleTargetSelection(
     target_id: targetId(target),
   });
   const startingStatus = createStartingStatus(scheduleBackground, env, channel, traceId);
-  // Records written before the source message was kept have nothing to react to.
   const reacted = sourceMessageTs
     ? await addWorkingReaction(env, channel, sourceMessageTs, traceId)
     : false;
   const actor = await resolveSlackActorIdentity(env.SLACK_BOT_TOKEN, userId);
-  // Records written before deferred attribution already contain deliverable text.
   const messageText = unattributedPrompt
     ? formatAttributedRequest(actor.senderLabel, message, unattributedPrompt.forwardedMessages)
     : message;
+  await replaceTargetClarificationPrompt(
+    env,
+    channel,
+    messageTs,
+    targetStartingText(target, requestedBase),
+    traceId
+  );
   const sessionResult = await startSessionAndSendPrompt(env, {
     target,
     teamId,
@@ -290,8 +289,6 @@ export async function handleTargetSelection(
     threadTs: threadKey,
     messageText,
     actor,
-    // New records preserve the original causal checkpoint. The fallback keeps
-    // pending requests written by older deployments deliverable.
     messageTs: sourceMessageTs ?? messageTs,
     reactionMessageTs: reacted ? sourceMessageTs : undefined,
     previousMessages,
@@ -304,30 +301,34 @@ export async function handleTargetSelection(
     launchSettings,
     requestedBase,
     startingStatus,
-    // Newer records hold the request text itself; older ones hold the attributed prompt.
     statusTitle: unattributedPrompt ? message : undefined,
+    launchKey: requestId ?? messageTs,
     traceId,
   });
-  // A failed launch leaves the pending request in place and tells the user to
-  // try again, so the picker is their retry control: only retire it once the
-  // launch has committed.
+  if (sessionResult === ALREADY_STARTING) {
+    startingStatus.clear();
+    return;
+  }
   if (!sessionResult) {
     startingStatus.clear();
     if (reacted && sourceMessageTs) {
       await removeWorkingReaction(env, channel, sourceMessageTs, traceId);
     }
+    await replaceTargetClarificationPrompt(
+      env,
+      channel,
+      messageTs,
+      targetLaunchFailedText(target),
+      traceId
+    );
     return;
   }
 
-  // Retire the authoritative state first. The Slack call below can burn the
-  // client's full request timeout, and a concurrent click that reads a
-  // still-live pending request would launch a second session.
   if (requestId) {
     await deletePendingRequest(env, requestId);
   } else {
     await deleteLegacyPendingRequest(env, channel, threadKey);
   }
-  await retireTargetClarificationPrompt(env, channel, messageTs, target, traceId);
   await announceLaunchedSession(
     env,
     { channel, threadTs: threadKey, ownerUserId: userId, session: sessionResult },

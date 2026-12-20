@@ -247,6 +247,50 @@ describe("POST /events", () => {
     slackFetch.mockRestore();
   });
 
+  it("removes its working reaction and starts no prompt when the create is a deduplicated repeat", async () => {
+    const order: string[] = [];
+    const slackFetch = mockSlackFetch(order);
+    const env = makeSessionEnv(order, { teamId: "team-a" });
+    const original = env.CONTROL_PLANE.fetch.getMockImplementation();
+    env.CONTROL_PLANE.fetch.mockImplementation(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/sessions")) {
+          return Response.json({ sessionId: "session-1", status: "created", deduplicated: true });
+        }
+        return original ? original(input, init) : new Response(null, { status: 404 });
+      }
+    );
+    const ctx = makeCtx();
+
+    await app.fetch(
+      slackEventRequest({
+        type: "app_mention",
+        text: "<@B123> fix the auth tests",
+        user: "U123",
+        channel: "C123",
+        ts: "111.222",
+      }),
+      env,
+      ctx
+    );
+    await flushWaitUntil(ctx);
+    await flushWaitUntil(ctx, 1);
+
+    expect(slackApiBodies(slackFetch, "reactions.remove")).toContainEqual(
+      expect.objectContaining({ channel: "C123", timestamp: "111.222" })
+    );
+    expect(slackApiBodies(slackFetch, "chat.postEphemeral")).toContainEqual(
+      expect.objectContaining({ channel: "C123", user: "U123", text: "Already starting." })
+    );
+    expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([]);
+    expect(
+      slackApiBodies(slackFetch, "chat.postMessage").some((body) =>
+        String(body.text).includes("Session started!")
+      )
+    ).toBe(false);
+  });
+
   it("sets Starting status for a new app mention once its plan is posted", async () => {
     const order: string[] = [];
     const slackFetch = mockSlackFetch(order);
@@ -370,6 +414,9 @@ describe("POST /events", () => {
               { owner: "acme", name: "web", defaultBranch: "main", private: true },
               { owner: "acme", name: "api", defaultBranch: "main", private: true },
               { owner: "acme", name: "docs", defaultBranch: "main", private: true },
+              { owner: "acme", name: "ops", defaultBranch: "main", private: true },
+              { owner: "acme", name: "infra", defaultBranch: "main", private: true },
+              { owner: "acme", name: "mobile", defaultBranch: "main", private: true },
             ])
           ),
           { status: 200, headers: { "Content-Type": "application/json" } }
@@ -611,12 +658,12 @@ describe("POST /events", () => {
       const clarification = slackApiBodies(slackFetch, "chat.postMessage").find((body) =>
         String(body.text).includes("I couldn't determine which target")
       );
-      expect(clarification?.blocks).toContainEqual(
-        expect.objectContaining({
-          type: "actions",
-          elements: buttonValues.map((value) => expect.objectContaining({ value })),
-        })
-      );
+      const actions = (
+        clarification?.blocks as Array<{ type?: string; elements?: Array<{ value?: string }> }>
+      ).find((block) => block.type === "actions");
+      expect(
+        actions?.elements?.slice(0, buttonValues.length).map((element) => element.value)
+      ).toEqual(buttonValues);
 
       slackFetch.mockRestore();
     }
@@ -2166,11 +2213,13 @@ describe("POST /events", () => {
           String(body.text).includes("I couldn't determine which target")
         );
         const blocks = clarification?.blocks as Array<{ block_id?: string }> | undefined;
-        const pickerBlockId = blocks?.find((block) =>
-          block.block_id?.startsWith("target_picker:")
+        const pickerBlockId = blocks?.find(
+          (block) =>
+            block.block_id?.startsWith("target_picker:") ||
+            block.block_id?.startsWith("target_quick_picks:")
         )?.block_id;
         if (!pickerBlockId) throw new Error("expected request-bound picker block");
-        const requestId = pickerBlockId.slice("target_picker:".length);
+        const requestId = pickerBlockId.replace(/^target_(picker|quick_picks):/, "");
         const pending = await env.SLACK_KV.get(`pending:${requestId}`, "json");
         expect(pending).toEqual(
           expect.objectContaining({
@@ -2192,9 +2241,9 @@ describe("POST /events", () => {
           message: { ts: "222.333", thread_ts: "111.222" },
           actions: [
             {
-              action_id: "select_repo",
+              action_id: "select_repo_quick_pick:0",
               block_id: pickerBlockId,
-              selected_option: { value: "acme/app" },
+              value: "acme/app",
             },
           ],
         };
@@ -2213,7 +2262,9 @@ describe("POST /events", () => {
           expect(promptFetchBodies(env.CONTROL_PLANE.fetch)).toEqual([]);
           expect(await env.SLACK_KV.get("thread:C123:111.222")).toBeNull();
           expect(await env.SLACK_KV.get(`pending:${requestId}`, "json")).toEqual(pending);
-          expect(slackApiBodies(slackFetch, "chat.update")).toEqual([]);
+          expect(slackApiBodies(slackFetch, "chat.update").at(-1)?.text).toBe(
+            "Couldn't start on *acme/app*. Send the request again."
+          );
 
           if (attempt === 0) {
             await env.SLACK_KV.put(
@@ -3491,7 +3542,7 @@ describe("POST /interactions", () => {
     expect(updateBodies).toEqual([
       // The clarification message collapses to text with no blocks, which is
       // what makes Slack drop its picker.
-      { channel: "C123", ts: "111.222", text: "Using *acme/app*" },
+      { channel: "C123", ts: "111.222", text: "Starting on *acme/app*" },
     ]);
     expect(postBodies).toEqual([
       expect.objectContaining({
@@ -3587,7 +3638,10 @@ describe("POST /interactions", () => {
         thread_ts: "111.222",
       })
     );
-    expect(slackApiBodies(slackFetch, "chat.update")).toEqual([]);
+    expect(slackApiBodies(slackFetch, "chat.update").map((body) => body.text)).toEqual([
+      "Starting on *acme/app*",
+      "Couldn't start on *acme/app*. Send the request again.",
+    ]);
     slackFetch.mockRestore();
   });
 

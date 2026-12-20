@@ -54,6 +54,7 @@ import {
 import {
   loadAuthoritativeSlackLaunchSettings,
   announceLaunchedSession,
+  ALREADY_STARTING,
   startSessionAndSendPrompt,
   type SlackLaunchSettings,
 } from "../sessions/session-launcher";
@@ -652,8 +653,14 @@ async function handleIncomingMessage(params: IncomingMessageParams): Promise<voi
     requestedBase: requestedBaseName,
     startingStatus,
     statusTitle: content.title,
+    launchKey: ts,
     traceId,
   });
+  if (sessionResult === ALREADY_STARTING) {
+    startingStatus.clear();
+    if (reacted) await removeWorkingReaction(env, channel, ts, traceId);
+    return;
+  }
   if (!sessionResult) {
     startingStatus.clear();
     if (reacted) await removeWorkingReaction(env, channel, ts, traceId);

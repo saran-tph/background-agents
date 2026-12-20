@@ -1,8 +1,12 @@
 import {
   escapeMrkdwnText,
+  linkCtaBlock,
+  postEphemeral,
   postMessage,
   sanitiseFailureReason,
   secretValuesFromEnv,
+  sessionPageUrl,
+  slackLink,
 } from "@open-inspect/shared/slack";
 import { reportFailure } from "../error-messages";
 import { controlPlaneText, envSecretValues } from "../control-plane-text";
@@ -153,8 +157,11 @@ export interface StartSessionOptions {
   startingStatus: StartingStatus;
   /** Slack titles the agent session with its first line. */
   statusTitle?: string;
+  launchKey?: string;
   traceId?: string;
 }
+
+export const ALREADY_STARTING = "already_starting" as const;
 
 export interface StartSessionResult {
   sessionId: string;
@@ -169,7 +176,7 @@ export interface StartSessionResult {
 export async function startSessionAndSendPrompt(
   env: Env,
   options: StartSessionOptions
-): Promise<StartSessionResult | null> {
+): Promise<StartSessionResult | typeof ALREADY_STARTING | null> {
   const {
     target,
     teamId,
@@ -191,6 +198,7 @@ export async function startSessionAndSendPrompt(
     statusTitle,
     traceId,
     requestedBase,
+    launchKey,
   } = options;
   // Download image bytes before creating the session: an image-only request
   // whose images are all lost must never create a session it will not prompt.
@@ -319,6 +327,7 @@ export async function startSessionAndSendPrompt(
   }
   const branch = requestedBase;
 
+  const slackThreadKey = `slack:${channel}:${threadTs}`;
   const session = await createSession(env, {
     target,
     teamId,
@@ -331,7 +340,25 @@ export async function startSessionAndSendPrompt(
     actorDisplayName: actor.displayName,
     actorEmail: actor.email,
     directMessage: isDirectMessageChannel(channel),
+    idempotencyKey: `${slackThreadKey}:${launchKey ?? messageTs ?? threadTs}`,
+    threadKey: slackThreadKey,
   });
+  if (session && !("error" in session) && session.deduplicated) {
+    await postEphemeral(env.SLACK_BOT_TOKEN, channel, actor.userId, "Already starting.", {
+      thread_ts: threadTs,
+      blocks: env.WEB_APP_URL
+        ? [
+            linkCtaBlock([
+              {
+                label: "View session",
+                url: sessionPageUrl(env.WEB_APP_URL, session.sessionId),
+              },
+            ]),
+          ]
+        : undefined,
+    });
+    return ALREADY_STARTING;
+  }
   if (!session || "error" in session) {
     const failure = session?.error;
     const statusTarget = {
@@ -374,6 +401,12 @@ export async function startSessionAndSendPrompt(
         secretValuesFromEnv(env as unknown as Record<string, unknown>),
         1000
       );
+    } else if (failure?.status === 409 && failure.code === "thread_session_active") {
+      const holderLink =
+        env.WEB_APP_URL && failure.sessionId
+          ? `: ${slackLink("View session", sessionPageUrl(env.WEB_APP_URL, failure.sessionId))}`
+          : "";
+      message = `A session for this thread is already running${holderLink}. Reply here to continue it.`;
     } else if (failure?.code === "pit_base_not_allowed" && failure.message) {
       message = sanitiseFailureReason(
         failure.message,

@@ -420,7 +420,7 @@ describe("solo threads: untagged follow-ups from the thread's only poster", () =
       expect(threadReads(slackFetch)).toBe(1);
       expect(await soloRecord(env)).toEqual(OWNED);
       expect(slackApiBodies(slackFetch, "chat.update").map((body) => body.text)).toEqual([
-        "Using *acme/app*",
+        "Starting on *acme/app*",
         `Working on it: Starting work\n${HINT}`,
       ]);
       expect(sessionCards(slackFetch)).toEqual(["Working on it: Starting work"]);

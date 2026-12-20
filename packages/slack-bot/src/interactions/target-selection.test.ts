@@ -64,6 +64,7 @@ vi.mock("../pending-requests/pending-request-store", () => ({
 }));
 
 vi.mock("../sessions/session-launcher", () => ({
+  ALREADY_STARTING: "already_starting",
   announceLaunchedSession: vi.fn(async () => {}),
   loadAuthoritativeSlackLaunchSettings: vi.fn(),
   startSessionAndSendPrompt: vi.fn(async () => ({
@@ -75,7 +76,14 @@ vi.mock("../sessions/session-launcher", () => ({
 
 vi.mock("../target-clarification", () => ({
   resolveTargetValue: vi.fn(),
-  targetSelectedText: vi.fn((target) => `Using *${target.repo?.fullName ?? "no repository"}*`),
+  targetStartingText: vi.fn(
+    (target, requestedBase?: string) =>
+      `Starting on *${target.repo?.fullName ?? "no repository"}*${requestedBase ? ` (${requestedBase})` : ""}`
+  ),
+  targetLaunchFailedText: vi.fn(
+    (target) =>
+      `Couldn't start on *${target.repo?.fullName ?? "no repository"}*. Send the request again.`
+  ),
 }));
 
 vi.mock("../user-identity", () => ({
@@ -131,7 +139,7 @@ const repositoryTarget = {
 
 function makeEnv(): Env {
   return {
-    SLACK_BOT_TOKEN: "xoxb-test",
+    SLACK_BOT_TOKEN: "bot-token-test",
     WEB_APP_URL: "https://app.test",
     LOG_LEVEL: "error",
   } as Env;
@@ -171,7 +179,7 @@ describe("handleTargetSelection", () => {
     await handleTargetSelection(selectionRequest(), env, "trace", vi.fn());
     expect(resolveChannelBinding).toHaveBeenCalledWith(env, "C123", "111.222", "trace");
     expect(postMessage).toHaveBeenCalledWith(
-      "xoxb-test",
+      "bot-token-test",
       "C123",
       expect.stringContaining("binding has changed"),
       { thread_ts: "111.222" }
@@ -207,7 +215,7 @@ describe("handleTargetSelection", () => {
 
     await handleTargetSelection(selectionRequest(), env, "trace-1", vi.fn());
 
-    expect(getMessageDetails).toHaveBeenCalledWith("xoxb-test", "C123", "111.222", undefined);
+    expect(getMessageDetails).toHaveBeenCalledWith("bot-token-test", "C123", "111.222", undefined);
     expect(startSessionAndSendPrompt).toHaveBeenCalledWith(
       env,
       expect.objectContaining({
@@ -372,7 +380,7 @@ describe("handleTargetSelection", () => {
 
     await handleTargetSelection(selectionRequest(), makeEnv(), "trace-1", vi.fn());
 
-    expect(getMessageDetails).toHaveBeenCalledWith("xoxb-test", "C123", "111.222", "100.000");
+    expect(getMessageDetails).toHaveBeenCalledWith("bot-token-test", "C123", "111.222", "100.000");
     expect(startSessionAndSendPrompt).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ messageText: "Fix what's in the screenshot", images: [] })
@@ -394,39 +402,33 @@ describe("handleTargetSelection", () => {
 
     expect(startSessionAndSendPrompt).not.toHaveBeenCalled();
     expect(vi.mocked(postMessage)).toHaveBeenCalledWith(
-      "xoxb-test",
+      "bot-token-test",
       "C123",
       expect.stringContaining("couldn't retrieve the attached image(s)"),
       { thread_ts: "111.222" }
     );
   });
 
-  it("collapses the clarification message so its picker can't be used again", async () => {
+  it("replaces the clarification message before launching so nothing stays clickable", async () => {
     vi.mocked(getPendingRequest).mockResolvedValue(pendingRequest());
 
     await handleTargetSelection(selectionRequest(), makeEnv(), "trace-1", vi.fn());
 
-    // No blocks argument: that is what makes Slack drop the picker.
     expect(updateMessage).toHaveBeenCalledWith(
-      "xoxb-test",
+      "bot-token-test",
       "C123",
       CLARIFICATION_MESSAGE_TS,
-      "Using *acme/app*"
+      "Starting on *acme/app*"
     );
-    // The picker is retired only once the launch has committed...
-    expect(vi.mocked(updateMessage).mock.invocationCallOrder[0]).toBeGreaterThan(
+    expect(vi.mocked(updateMessage).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(startSessionAndSendPrompt).mock.invocationCallOrder[0]
     );
-    // ...and never holds the pending request open while it runs, which would
-    // let a concurrent click launch a second session.
-    expect(vi.mocked(deletePendingRequest).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(updateMessage).mock.invocationCallOrder[0]
+    expect(vi.mocked(deletePendingRequest).mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(startSessionAndSendPrompt).mock.invocationCallOrder[0]
     );
-    // The session is announced only once the picker can no longer launch it again.
     expect(vi.mocked(announceLaunchedSession).mock.invocationCallOrder[0]).toBeGreaterThan(
       vi.mocked(deletePendingRequest).mock.invocationCallOrder[0]
     );
-    // It is announced for the person who made the request.
     expect(announceLaunchedSession).toHaveBeenCalledWith(
       expect.anything(),
       {
@@ -439,26 +441,51 @@ describe("handleTargetSelection", () => {
     );
   });
 
-  it("keeps the picker as a retry control when the launch fails", async () => {
+  it("keys the launch by the selection so a repeat cannot create a second session", async () => {
+    vi.mocked(getPendingRequest).mockResolvedValue(pendingRequest());
+
+    await handleTargetSelection(selectionRequest(), makeEnv(), "trace-1", vi.fn());
+
+    expect(startSessionAndSendPrompt).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ launchKey: "00000000-0000-4000-8000-000000000001" })
+    );
+  });
+
+  it("shows a failure line and keeps the pending request when the launch fails", async () => {
     vi.mocked(getPendingRequest).mockResolvedValue(
       pendingRequest({ unattributedPrompt: { forwardedMessages: [] } })
     );
-    // Once: clearAllMocks keeps implementations, so a persistent override would
-    // leak into later tests.
     vi.mocked(startSessionAndSendPrompt).mockResolvedValueOnce(null);
 
     await handleTargetSelection(selectionRequest(), makeEnv(), "trace-1", vi.fn());
 
-    expect(updateMessage).not.toHaveBeenCalled();
-    // The pending request survives too, so a retry can still resolve.
-    expect(deletePendingRequest).not.toHaveBeenCalled();
-    // The launch shows the status once its plan is posted; nothing runs, so
-    // the selection takes back whatever it showed.
-    expect(startSessionAndSendPrompt).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.objectContaining({ startingStatus, statusTitle: "Fix the deploy" })
+    expect(updateMessage).toHaveBeenLastCalledWith(
+      "bot-token-test",
+      "C123",
+      CLARIFICATION_MESSAGE_TS,
+      "Couldn't start on *acme/app*. Send the request again."
     );
-    expect(startingStatus.show).not.toHaveBeenCalled();
+    expect(deletePendingRequest).not.toHaveBeenCalled();
+    expect(announceLaunchedSession).not.toHaveBeenCalled();
+    expect(startingStatus.clear).toHaveBeenCalledTimes(1);
+  });
+
+  it("posts nothing more and keeps the starting line when the launch is a deduplicated repeat", async () => {
+    vi.mocked(getPendingRequest).mockResolvedValue(pendingRequest());
+    vi.mocked(startSessionAndSendPrompt).mockResolvedValueOnce("already_starting");
+
+    await handleTargetSelection(selectionRequest(), makeEnv(), "trace-1", vi.fn());
+
+    expect(updateMessage).toHaveBeenCalledTimes(1);
+    expect(updateMessage).toHaveBeenCalledWith(
+      "bot-token-test",
+      "C123",
+      CLARIFICATION_MESSAGE_TS,
+      "Starting on *acme/app*"
+    );
+    expect(deletePendingRequest).not.toHaveBeenCalled();
+    expect(announceLaunchedSession).not.toHaveBeenCalled();
     expect(startingStatus.clear).toHaveBeenCalledTimes(1);
   });
 
@@ -527,7 +554,7 @@ describe("handleTargetSelection", () => {
     expect(resolveTargetValue).not.toHaveBeenCalled();
     expect(startSessionAndSendPrompt).not.toHaveBeenCalled();
     expect(postEphemeral).toHaveBeenCalledWith(
-      "xoxb-test",
+      "bot-token-test",
       "C123",
       "U999",
       "Only the person who made the original request can choose its target.",
@@ -546,7 +573,7 @@ describe("handleTargetSelection", () => {
     expect(resolveTargetValue).not.toHaveBeenCalled();
     expect(startSessionAndSendPrompt).not.toHaveBeenCalled();
     expect(postEphemeral).toHaveBeenCalledWith(
-      "xoxb-test",
+      "bot-token-test",
       "C123",
       "U123",
       expect.stringContaining("no longer matches"),

@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
 import { TEST_MODELS } from "@open-inspect/shared/models";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { generateEncryptionKey } from "./auth/crypto";
@@ -516,6 +520,99 @@ describe("Codex public session creation", () => {
       scmName: "Ada Lovelace",
       scmEmail: "2002+ada@users.noreply.github.com",
     });
+  });
+
+  function attachGuardTable(env: { DB: { prepare: (sql: string) => unknown } }): DatabaseSync {
+    const guardDb = new DatabaseSync(":memory:");
+    guardDb.exec(
+      readFileSync(
+        resolve(
+          dirname(fileURLToPath(import.meta.url)),
+          "../../../terraform/d1/migrations/0115_session_create_guards.sql"
+        ),
+        "utf8"
+      )
+    );
+    guardDb.exec("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, status TEXT NOT NULL)");
+    const fallbackPrepare = env.DB.prepare;
+    env.DB.prepare = (sql: string) => {
+      if (!sql.includes("session_create_guards")) return fallbackPrepare(sql);
+      const statement = guardDb.prepare(sql);
+      let values: never[] = [];
+      const bound = {
+        bind: (...args: never[]) => {
+          values = args;
+          return bound;
+        },
+        first: async () => statement.get(...values) ?? null,
+        run: async () => ({
+          results: [],
+          meta: { changes: Number(statement.run(...values).changes) },
+        }),
+        all: async () => ({ results: statement.all(...values), meta: { changes: 0 } }),
+      };
+      return bound;
+    };
+    return guardDb;
+  }
+
+  it("answers a repeated idempotencyKey with the first session and creates no second row", async () => {
+    const create = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(SessionIndexStore).mockImplementation(function () {
+      return { create } as never;
+    });
+    const initFetch = vi.fn(async (_request: Request) => Response.json({ status: "created" }));
+    const env = createEnv(initFetch) as { DB: { prepare: (sql: string) => unknown } };
+    const guardDb = attachGuardTable(env);
+    const body = { model: TEST_MODELS.default, idempotencyKey: "slack:C123:111.222:sel-1" };
+
+    const first = await createSessionRequestWithBody(env as never, body);
+    const second = await createSessionRequestWithBody(env as never, body);
+
+    expect(first.status).toBe(201);
+    const firstBody = (await first.json()) as { sessionId: string };
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({
+      sessionId: firstBody.sessionId,
+      status: "created",
+      deduplicated: true,
+    });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(initFetch).toHaveBeenCalledTimes(1);
+    expect(guardDb.prepare("SELECT COUNT(*) AS n FROM session_create_guards").get()).toEqual({
+      n: 1,
+    });
+    guardDb.close();
+  });
+
+  it("retries after a failed init as one new session and leaves the failed row marked failed", async () => {
+    const create = vi.fn().mockResolvedValue(undefined);
+    const updateStatus = vi.fn().mockResolvedValue(true);
+    vi.mocked(SessionIndexStore).mockImplementation(function () {
+      return { create, updateStatus } as never;
+    });
+    let initCalls = 0;
+    const initFetch = vi.fn(async (_request: Request) => {
+      initCalls += 1;
+      return initCalls === 1
+        ? new Response("init failed", { status: 500 })
+        : Response.json({ status: "created" });
+    });
+    const env = createEnv(initFetch) as { DB: { prepare: (sql: string) => unknown } };
+    attachGuardTable(env);
+    const body = { model: TEST_MODELS.default, idempotencyKey: "slack:C123:333.444:sel-2" };
+
+    const failed = await createSessionRequestWithBody(env as never, body);
+    const retry = await createSessionRequestWithBody(env as never, body);
+
+    expect(failed.status).toBe(500);
+    expect(retry.status).toBe(201);
+    const retried = (await retry.json()) as { sessionId: string };
+    expect(create).toHaveBeenCalledTimes(2);
+    const failedId = create.mock.calls[0]?.[0]?.id as string;
+    expect(retried.sessionId).not.toBe(failedId);
+    expect(create.mock.calls[1]?.[0]?.id).toBe(retried.sessionId);
+    expect(updateStatus).toHaveBeenCalledWith(failedId, "failed");
   });
 
   it("does not enforce Slack requireLinkedGitHub on non-Slack session creation", async () => {

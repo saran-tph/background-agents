@@ -312,6 +312,9 @@ export const createSessionInputSchema = createSessionRequestBaseSchema
         integrationBranch: z.string().regex(/^pit\/[a-z0-9]+(?:-[a-z0-9]+)*-[a-z0-9]{6}$/),
       })
       .optional(),
+    idempotencyKey: z.string().min(1).max(256).optional(),
+    threadKey: z.string().min(1).max(256).optional(),
+    forceNew: z.boolean().optional(),
   })
   .refine(hasMatchingRepositoryIdentifiers, {
     message: "repoOwner and repoName must be provided together",
@@ -347,6 +350,7 @@ export const createSessionResponseSchema = z.object({
   sessionId: z.string().min(1),
   status: sessionStatusSchema,
   baseBranch: z.string().optional(),
+  deduplicated: z.boolean().optional(),
 });
 
 export type CreateSessionResponse = z.infer<typeof createSessionResponseSchema>;

@@ -367,11 +367,6 @@ function duplicateDisplayNames(targets: SlackSessionTarget[]): Set<string> {
   return duplicates;
 }
 
-/**
- * Blocks for the clarification message: the classifier's reasoning, its ranked
- * alternatives (repositories or environments) as quick-pick buttons (when
- * any), and a searchable picker over every available target as the fallback.
- */
 export function buildTargetClarificationBlocks(
   reasoning: string,
   alternatives: SlackSessionTarget[] | undefined,
@@ -379,9 +374,7 @@ export function buildTargetClarificationBlocks(
   requestId: string,
   adminNotice?: string
 ): Array<SlackSectionBlock | SlackActionsBlock> {
-  const quickPicks = alternatives?.length ? buildTargetQuickPickButtons(alternatives) : [];
   const total = catalog.repos.length + catalog.environments.length + 1;
-  const usesInlinePicker = total <= MAX_REPO_SUGGESTION_OPTIONS;
   const catalogNotice = getTargetCatalogNotice(catalog);
 
   const blocks: Array<SlackSectionBlock | SlackActionsBlock> = [
@@ -394,42 +387,52 @@ export function buildTargetClarificationBlocks(
     },
   ];
 
-  if (quickPicks.length > 0) {
+  if (total <= MAX_TARGET_QUICK_PICKS) {
     blocks.push({
       type: "actions",
       block_id: targetQuickPickBlockId(requestId),
-      elements: quickPicks,
+      elements: buildTargetQuickPickButtons(allClarificationTargets(alternatives, catalog)),
     });
+    return blocks;
   }
 
   blocks.push({
     type: "section",
     block_id: targetPickerBlockId(requestId),
-    text: {
-      type: "mrkdwn",
-      text:
-        quickPicks.length > 0
-          ? usesInlinePicker
-            ? "Or choose another target:"
-            : "Or search for another target:"
-          : "Which target should I use?",
-    },
+    text: { type: "mrkdwn", text: "Which target should I use?" },
     accessory: buildTargetPickerAccessory(catalog),
   });
 
   return blocks;
 }
 
-/**
- * The clarification message's text once a target is picked. Slack leaves the
- * picker and quick-pick buttons interactive forever, so a resolved
- * clarification still reads as an open question the user can answer again;
- * collapsing the message to a record of the choice makes the selection final.
- *
- * Passed to `chat.update` as `text` with no `blocks`, which is what drops the
- * picker: Slack removes a message's existing blocks when `text` is supplied
- * without them.
- */
-export function targetSelectedText(target: SlackSessionTarget): string {
-  return `Using *${escapeMrkdwnText(targetLabel(target))}*`;
+function allClarificationTargets(
+  alternatives: SlackSessionTarget[] | undefined,
+  catalog: TargetCatalog
+): SlackSessionTarget[] {
+  const ordered: SlackSessionTarget[] = [
+    ...(alternatives ?? []),
+    ...catalog.repos.map((repo): SlackSessionTarget => ({ kind: "repository", repo })),
+    ...catalog.environments.map((environment): SlackSessionTarget => ({
+      kind: "environment",
+      environment,
+    })),
+    { kind: "none" },
+  ];
+  const seen = new Set<string>();
+  return ordered.filter((target) => {
+    const value = targetValue(target);
+    if (seen.has(value)) return false;
+    seen.add(value);
+    return true;
+  });
+}
+
+export function targetStartingText(target: SlackSessionTarget, requestedBase?: string): string {
+  const base = requestedBase ? ` (${escapeMrkdwnText(requestedBase)})` : "";
+  return `Starting on *${escapeMrkdwnText(targetLabel(target))}*${base}`;
+}
+
+export function targetLaunchFailedText(target: SlackSessionTarget): string {
+  return `Couldn't start on *${escapeMrkdwnText(targetLabel(target))}*. Send the request again.`;
 }

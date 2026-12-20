@@ -27,6 +27,7 @@ const controlPlaneErrorBodySchema = z.object({
   code: optionalString,
   reason_code: optionalString,
   repository: optionalString,
+  sessionId: optionalString,
 });
 
 type ControlPlaneErrorBody = z.infer<typeof controlPlaneErrorBodySchema>;
@@ -49,6 +50,8 @@ interface CreateSessionOptions {
   actorEmail?: string;
   /** A one-to-one conversation with the actor, the only Slack origin that uses personal memory. */
   directMessage?: boolean;
+  idempotencyKey?: string;
+  threadKey?: string;
 }
 
 export type SendPromptResult =
@@ -67,6 +70,7 @@ export interface CreateSessionFailure {
     code?: string;
     reasonCode?: string;
     repository?: string;
+    sessionId?: string;
     /** The control plane's explanation, relayed as is for refusals written for users. */
     message?: string;
   };
@@ -163,6 +167,8 @@ export async function createSession(
     actorDisplayName,
     actorEmail,
     directMessage,
+    idempotencyKey,
+    threadKey,
   } = options;
   const startTime = Date.now();
   const base = {
@@ -185,6 +191,8 @@ export async function createSession(
       actorDisplayName,
       actorEmail,
       ...(directMessage ? { directMessage } : {}),
+      ...(idempotencyKey ? { idempotencyKey } : {}),
+      ...(threadKey ? { threadKey } : {}),
     });
     const response = await signedControlPlaneFetch(
       env,
@@ -211,6 +219,7 @@ export async function createSession(
           code: body.code,
           reasonCode: body.reason_code,
           repository: body.repository,
+          sessionId: body.sessionId,
           message: body.error,
         },
       };

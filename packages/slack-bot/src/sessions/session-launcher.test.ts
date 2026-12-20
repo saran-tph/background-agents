@@ -1,7 +1,7 @@
 import { TEST_MODELS } from "@open-inspect/shared/models";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { HarnessId } from "@open-inspect/shared/harnesses";
-import { postMessage } from "@open-inspect/shared/slack";
+import { postEphemeral, postMessage } from "@open-inspect/shared/slack";
 import type * as SlackModule from "@open-inspect/shared/slack";
 import type { Env } from "../types";
 import type { SlackSessionTarget } from "../targets";
@@ -30,6 +30,7 @@ import { armSoloThread } from "../solo-threads";
 vi.mock("@open-inspect/shared/slack", async (importOriginal) => ({
   ...(await importOriginal<typeof SlackModule>()),
   postMessage: vi.fn(),
+  postEphemeral: vi.fn(async () => ({ ok: true })),
 }));
 
 vi.mock("../attachments", () => ({
@@ -64,7 +65,7 @@ vi.mock("./thread-session-store", async (importOriginal) => {
 });
 
 function makeEnv(): Env {
-  return { SLACK_BOT_TOKEN: "xoxb-test", LOG_LEVEL: "error" } as Env;
+  return { SLACK_BOT_TOKEN: "bot-token-test", LOG_LEVEL: "error" } as Env;
 }
 
 const repositoryTarget: SlackSessionTarget = {
@@ -155,6 +156,10 @@ describe("startSessionAndSendPrompt team boundaries", () => {
       { status: 409, code: "target_team_missing_grant", repository: "acme/private" },
       "This channel's team does not have access to repository acme/private.",
     ],
+    [
+      { status: 409, code: "thread_session_active" },
+      "A session for this thread is already running. Reply here to continue it.",
+    ],
   ] as const)("does not prompt or store on create refusal: %s", async (error, message) => {
     vi.mocked(createSession).mockResolvedValue({ error });
     const env = makeEnv();
@@ -168,6 +173,51 @@ describe("startSessionAndSendPrompt team boundaries", () => {
     expect(storeThreadSession).not.toHaveBeenCalled();
   });
 
+  it("links the session already running in this thread when a second create is refused", async () => {
+    vi.mocked(createSession).mockResolvedValue({
+      error: { status: 409, code: "thread_session_active", sessionId: "session-9" },
+    });
+    const env = { ...makeEnv(), WEB_APP_URL: "https://pit.example.test" } as Env;
+
+    expect(await startSessionAndSendPrompt(env, options)).toBeNull();
+    expect(postMessage).toHaveBeenCalledWith(
+      "bot-token-test",
+      "C123",
+      "A session for this thread is already running: <https://pit.example.test/session/session-9|View session>. Reply here to continue it.",
+      { thread_ts: "111.222" }
+    );
+    expect(deliverPrompt).not.toHaveBeenCalled();
+  });
+
+  it("answers a deduplicated create with an ephemeral link and starts no prompt", async () => {
+    vi.mocked(createSession).mockResolvedValue({
+      sessionId: "session-1",
+      status: "created",
+      deduplicated: true,
+    });
+    const env = { ...makeEnv(), WEB_APP_URL: "https://pit.example.test" } as Env;
+
+    expect(
+      await startSessionAndSendPrompt(env, { ...options, launchKey: "sel-1", teamId: "team-a" })
+    ).toBe("already_starting");
+    expect(createSession).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        idempotencyKey: "slack:C123:111.222:sel-1",
+        threadKey: "slack:C123:111.222",
+      })
+    );
+    expect(postEphemeral).toHaveBeenCalledWith(
+      "bot-token-test",
+      "C123",
+      expect.any(String),
+      "Already starting.",
+      expect.objectContaining({ thread_ts: "111.222" })
+    );
+    expect(deliverPrompt).not.toHaveBeenCalled();
+    expect(storeThreadSession).not.toHaveBeenCalled();
+  });
+
   it("includes WEB_APP_URL in the github_provider_required refusal when configured", async () => {
     vi.mocked(createSession).mockResolvedValue({
       error: { status: 403, code: "github_provider_required" },
@@ -176,7 +226,7 @@ describe("startSessionAndSendPrompt team boundaries", () => {
 
     expect(await startSessionAndSendPrompt(env, options)).toBeNull();
     expect(postMessage).toHaveBeenCalledWith(
-      "xoxb-test",
+      "bot-token-test",
       "C123",
       "A linked GitHub account is required to start sessions from Slack. Sign in with GitHub at https://app.example.com to link your account, then try again.",
       { thread_ts: "111.222" }
