@@ -269,7 +269,7 @@ export class UserEnvResolver {
       throw new Error(policyRefusal);
     }
     const pitPolicy = parsePitPolicy(this.env.PIT_POLICY);
-    if (members.length === 0) {
+    if (members.length === 0 && pitPolicy !== null) {
       this.log.error("pit.secrets_refused", { session_id: session.id });
       throw new Error("Refused: repo-less Pit sessions are not allowed; attach a repository");
     }

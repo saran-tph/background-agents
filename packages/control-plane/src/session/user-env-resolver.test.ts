@@ -754,6 +754,19 @@ describe("UserEnvResolver", () => {
       await expect(h.resolver.getUserEnvVars()).rejects.toThrow(/repo-less/);
     });
 
+    it("allows a repo-less session when no policy is set (unsafe local mode)", async () => {
+      const h = makeHarness({
+        session: sessionRow({ repo_owner: null, repo_name: null, repo_id: null }),
+        requirePolicy: false,
+      });
+      h.db.providerAuthRows = providerAuthRows(API_KEY_MODES);
+      h.db.globalSecretRows = await secretRows({ API_URL: "https://staging.acme.dev" });
+
+      await expect(h.resolver.getUserEnvVars()).resolves.toMatchObject({
+        API_URL: "https://staging.acme.dev",
+      });
+    });
+
     it("passes staging secrets through", async () => {
       const h = makeHarness({ pitPolicy });
       h.db.providerAuthRows = providerAuthRows(API_KEY_MODES);
