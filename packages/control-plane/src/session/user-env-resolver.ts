@@ -274,11 +274,7 @@ export class UserEnvResolver {
       throw new Error("Refused: repo-less Pit sessions are not allowed; attach a repository");
     }
     for (const member of members) {
-      const refusal = checkPitEnv(
-        pitPolicy,
-        `${member.repoOwner}/${member.repoName}`,
-        merge.merged
-      );
+      const refusal = checkPitEnv(pitPolicy, `${member.repoOwner}/${member.repoName}`, merge.merged);
       if (refusal) {
         this.log.error("pit.secrets_refused", { session_id: session.id });
         throw new Error(refusal);

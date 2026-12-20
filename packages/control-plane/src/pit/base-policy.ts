@@ -72,7 +72,7 @@ export function isPitJanitor(principal: Principal | undefined, janitorTokenId: s
   );
 }
 
-const reservedOf =(repo: PitPolicy["repos"][string]): string[] =>
+const reservedOf = (repo: PitPolicy["repos"][string]): string[] =>
   [...repo.protectedBranches, ...repo.neverTargetBranches, repo.baseBranch, ...repo.allowedBaseBranches].map((b) => b.toLowerCase());
 
 export function isPitPartPr(
