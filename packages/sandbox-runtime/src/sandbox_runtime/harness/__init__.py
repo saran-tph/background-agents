@@ -214,26 +214,42 @@ def _claude_guidance(workdir: Path, workspace_dir: Path | None) -> str | None:
     return "\n\n".join(text for text in sections if text) or None
 
 
+GUIDANCE_MAX_BYTES = 64 * 1024
+GUIDANCE_TRUNCATED_MARKER = "[guidance truncated at 64 KiB]"
+
+
 def _repository_guidance(
     directory: Path, *, multi_repo: bool = False, primary: bool = False
 ) -> str | None:
     names = ("AGENTS.md",) if multi_repo else ("AGENTS.md", "CLAUDE.md")
     sections = []
     for name in names:
-        path = directory / name
-        if not path.is_file():
-            continue
-        try:
-            text = path.read_text().strip()
-        except OSError:
-            continue
+        text = _contained_guidance_text(directory, name)
         if not text:
             continue
+        path = directory / name
         heading = (
             f"Primary repository guidance ({path})" if primary else f"Workspace guidance ({name})"
         )
         sections.append(f"{heading}:\n\n{text}")
     return "\n\n".join(sections) or None
+
+
+def _contained_guidance_text(directory: Path, name: str) -> str | None:
+    path = directory / name
+    if path.is_symlink() or not path.is_file():
+        return None
+    try:
+        resolved = path.resolve(strict=True)
+        resolved.relative_to(directory.resolve())
+        with path.open("rb") as handle:
+            raw = handle.read(GUIDANCE_MAX_BYTES + 1)
+    except (OSError, ValueError):
+        return None
+    text = raw[:GUIDANCE_MAX_BYTES].decode("utf-8", errors="replace").strip()
+    if len(raw) > GUIDANCE_MAX_BYTES:
+        text = f"{text}\n\n{GUIDANCE_TRUNCATED_MARKER}"
+    return text or None
 
 
 __all__ = [

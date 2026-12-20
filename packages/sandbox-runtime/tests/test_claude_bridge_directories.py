@@ -145,3 +145,65 @@ class TestBridgeDirectories:
             "Workspace guidance (AGENTS.md):\n\n# api agents\n\n"
             "Workspace guidance (CLAUDE.md):\n\n# api claude"
         )
+
+    def test_symlink_to_file_outside_repo_is_not_read(self, tmp_path):
+        from sandbox_runtime.claude_stager import ClaudeHarnessHandoff
+
+        repo = tmp_path / "api"
+        repo.mkdir()
+        secret = tmp_path / "secrets.env"
+        secret.write_text("DB_PASSWORD=hunter2")
+        (repo / "CLAUDE.md").symlink_to(secret)
+
+        config = self._build(tmp_path, ClaudeHarnessHandoff(repo, tmp_path / "config", True))
+
+        assert config.system_prompt_append is None
+
+    def test_symlink_inside_repo_is_not_read(self, tmp_path):
+        from sandbox_runtime.claude_stager import ClaudeHarnessHandoff
+
+        repo = tmp_path / "api"
+        repo.mkdir()
+        (repo / "real.md").write_text("# real rules")
+        (repo / "CLAUDE.md").symlink_to(repo / "real.md")
+
+        config = self._build(tmp_path, ClaudeHarnessHandoff(repo, tmp_path / "config", True))
+
+        assert config.system_prompt_append is None
+
+    def test_directory_named_claude_md_is_not_read(self, tmp_path):
+        from sandbox_runtime.claude_stager import ClaudeHarnessHandoff
+
+        repo = tmp_path / "api"
+        (repo / "CLAUDE.md").mkdir(parents=True)
+
+        config = self._build(tmp_path, ClaudeHarnessHandoff(repo, tmp_path / "config", True))
+
+        assert config.system_prompt_append is None
+
+    def test_binary_guidance_does_not_abort_and_decodes_with_replacement(self, tmp_path):
+        from sandbox_runtime.claude_stager import ClaudeHarnessHandoff
+
+        repo = tmp_path / "api"
+        repo.mkdir()
+        (repo / "CLAUDE.md").write_bytes(b"# rules\n\xff\xfe\x00 end")
+
+        config = self._build(tmp_path, ClaudeHarnessHandoff(repo, tmp_path / "config", True))
+
+        assert config.system_prompt_append is not None
+        assert config.system_prompt_append.startswith("Workspace guidance (CLAUDE.md):\n\n# rules")
+        assert "�" in config.system_prompt_append
+
+    def test_oversized_guidance_is_capped_with_marker(self, tmp_path):
+        from sandbox_runtime.claude_stager import ClaudeHarnessHandoff
+
+        repo = tmp_path / "api"
+        repo.mkdir()
+        (repo / "CLAUDE.md").write_text("a" * (10 * 1024 * 1024))
+
+        config = self._build(tmp_path, ClaudeHarnessHandoff(repo, tmp_path / "config", True))
+
+        prompt = config.system_prompt_append
+        assert prompt is not None
+        assert prompt.endswith("[guidance truncated at 64 KiB]")
+        assert len(prompt) < 64 * 1024 + 200
