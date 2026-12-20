@@ -111,6 +111,13 @@ import {
 } from "./allocation-cleanup";
 import { boundedProviderStop, type ProviderStopOutcome } from "./provider-stop";
 import {
+  boundedSandboxLedger,
+  LEDGER_WRITE_TIMEOUT_MS,
+  NOOP_SANDBOX_LEDGER,
+  type SandboxEndReason,
+  type SandboxLedger,
+} from "./sandbox-ledger";
+import {
   failConnectTimeout,
   terminateStaleHeartbeat,
   stopForInactivity,
@@ -122,6 +129,8 @@ export type { SandboxGeneration, SandboxAlarmResult } from "./ports";
 export type { AlarmScheduler } from "../../platform-ports";
 
 const log = createLogger("lifecycle-manager");
+
+type ReplacedStopOutcome = "stopped" | "not_needed" | "failed";
 
 // ==================== Dependency Interfaces ====================
 
@@ -457,6 +466,8 @@ export class SandboxLifecycleManager
    */
   private isSpawningSandbox = false;
   private isTerminatingSandbox = false;
+  private readonly ledgerBackground?: BackgroundTasks;
+  private readonly ledger: SandboxLedger;
   private providerStartupPending = false;
   private activeStartup: StartupAttempt | null = null;
   /**
@@ -503,8 +514,15 @@ export class SandboxLifecycleManager
     private readonly access: SandboxAccess,
     private readonly config: SandboxLifecycleConfig,
     imageBuildLookup?: ImageBuildLookup,
-    backgroundTasks?: BackgroundTasks
+    backgroundTasks?: BackgroundTasks,
+    ledger: SandboxLedger = NOOP_SANDBOX_LEDGER
   ) {
+    this.ledgerBackground = backgroundTasks;
+    this.ledger = boundedSandboxLedger(
+      ledger,
+      LEDGER_WRITE_TIMEOUT_MS,
+      createLogger("lifecycle-manager")
+    );
     this.launchContext = new SandboxLaunchContext({
       sessionContext,
       provider: {
@@ -553,8 +571,14 @@ export class SandboxLifecycleManager
       reportSandboxError: (reason) => this.reportSandboxError(reason),
       triggerSnapshot: (reason) => this.triggerSnapshot(reason),
       stopProviderSandboxSafely: (options) => this.stopProviderSandboxSafely(options),
+      recordLedgerEnd: (sandboxId, reason) => this.ledger.recordEnd(sandboxId, reason, Date.now()),
       getLogger: () => this.log,
     };
+  }
+
+  private inBackground(name: string, task: () => Promise<void>): void {
+    if (this.ledgerBackground) this.ledgerBackground.submit(task, { name });
+    else void task();
   }
 
   /**
@@ -745,9 +769,14 @@ export class SandboxLifecycleManager
       preserveProviderObjectId: boolean;
       shutdownPolicy: ShutdownLifecyclePolicy;
     }
-  ): Promise<{ sandboxAuthToken: string; expectedSandboxId: string }> {
+  ): Promise<{
+    sandboxAuthToken: string;
+    expectedSandboxId: string;
+    replacedSandboxId: string | null;
+  }> {
     const sandboxAuthToken = this.idGenerator.generateId();
     const { sandboxId: expectedSandboxId, createdAt } = generation;
+    const replacedSandboxId = this.storage.getSandbox()?.modal_sandbox_id ?? null;
     await this.enterProviderStartup("spawning", createdAt, opts.shutdownPolicy, () =>
       this.storage.updateSandboxForSpawn({
         status: "spawning",
@@ -760,7 +789,34 @@ export class SandboxLifecycleManager
     if (!this.storage.updateSandboxAuthTokenHash(expectedSandboxId, authTokenHash)) {
       throw new SpawnSupersededError();
     }
-    return { sandboxAuthToken, expectedSandboxId };
+    await this.recordLedgerStart(expectedSandboxId, createdAt);
+    return { sandboxAuthToken, expectedSandboxId, replacedSandboxId };
+  }
+
+  private async settleReplacedLedgerRow(
+    replacedSandboxId: string | null,
+    sandboxId: string,
+    reason: SandboxEndReason,
+    stop: ReplacedStopOutcome
+  ): Promise<void> {
+    if (!replacedSandboxId || replacedSandboxId === sandboxId) return;
+    if (stop === "failed") return;
+    await this.ledger.recordEnd(replacedSandboxId, reason, Date.now());
+  }
+
+  private async recordLedgerStart(sandboxId: string, startedAt: number): Promise<void> {
+    const session = this.sessionContext.getSession();
+    if (!session) return;
+    await this.ledger.recordStart({
+      id: sandboxId,
+      sessionId: session.id,
+      repo:
+        session.repo_owner && session.repo_name
+          ? `${session.repo_owner}/${session.repo_name}`
+          : null,
+      provider: this.provider.name,
+      startedAt,
+    });
   }
 
   /**
@@ -854,17 +910,27 @@ export class SandboxLifecycleManager
       const priorSandbox = this.storage.getSandbox();
       const priorSandboxId = priorSandbox?.modal_sandbox_id ?? null;
       // A fenced allocation must be retired before its durable identity is replaced.
-      if (priorSandbox?.fenced) await this.stopPriorProviderSandbox(true);
+      if (priorSandbox?.fenced) await this.stopPriorProviderSandbox(true, priorSandboxId);
       this.storage.setLastSpawnError(null, null);
       const now = Date.now();
       const reserved = this.spawnGeneration(session, now);
       generation = reserved;
       startup.generation = generation;
-      let { sandboxAuthToken, expectedSandboxId } = await this.reserveSpawnIdentity(reserved, {
+      const replacement = await this.reserveSpawnIdentity(reserved, {
         preserveProviderObjectId: true,
         shutdownPolicy: shutdownPolicyForLaunch("new", null),
       });
-      await this.stopPriorProviderSandbox();
+      let { sandboxAuthToken, expectedSandboxId } = replacement;
+      const replacedStop = await this.stopPriorProviderSandbox(
+        false,
+        replacement.replacedSandboxId
+      );
+      await this.settleReplacedLedgerRow(
+        replacement.replacedSandboxId,
+        expectedSandboxId,
+        "unknown",
+        replacedStop
+      );
 
       const userEnvVars = await this.launchContext.getUserEnvVars();
       const agent = this.launchContext.resolveAgent(session);
@@ -960,10 +1026,12 @@ export class SandboxLifecycleManager
         generation = retry;
         startup.generation = generation;
         this.vmStartup.beginForegroundRetry();
-        ({ sandboxAuthToken, expectedSandboxId } = await this.reserveSpawnIdentity(retry, {
+        const retried = await this.reserveSpawnIdentity(retry, {
           preserveProviderObjectId: false,
           shutdownPolicy: shutdownPolicyForLaunch("new", null),
-        }));
+        });
+        ({ sandboxAuthToken, expectedSandboxId } = retried);
+        await this.ledger.recordStopFailed(retried.replacedSandboxId, Date.now());
         this.vmStartup.registerForegroundAuth(generation, sessionId, sandboxAuthToken);
         const retryConfig: CreateSandboxConfig = {
           ...createConfig,
@@ -1172,6 +1240,9 @@ export class SandboxLifecycleManager
       this.storage.transitionSandboxStatus(generation, inFlight, "failed")
     ) {
       this.reportSandboxError(reason);
+      this.inBackground("sandbox_ledger_end", () =>
+        this.ledger.recordEnd(generation.sandboxId, "spawn_failed", Date.now())
+      );
       return true;
     }
     this.log.warn("Sandbox attempt failed after its row moved on; leaving the row as it is", {
@@ -1213,17 +1284,18 @@ export class SandboxLifecycleManager
       const priorSandbox = this.storage.getSandbox();
       const priorSandboxId = priorSandbox?.modal_sandbox_id ?? null;
       // A fenced allocation must be retired before its durable identity is replaced.
-      if (priorSandbox?.fenced) await this.stopPriorProviderSandbox(true);
+      if (priorSandbox?.fenced) await this.stopPriorProviderSandbox(true, priorSandboxId);
       this.storage.setLastSpawnError(null, null);
       const now = Date.now();
       const reserved = this.spawnGeneration(session, now);
       generation = reserved;
       startup.generation = generation;
       const shutdownPolicy = shutdownPolicyForLaunch("existing", snapshotRuntimeVersion);
-      const { sandboxAuthToken, expectedSandboxId } = await this.reserveSpawnIdentity(reserved, {
+      const restoredReplacement = await this.reserveSpawnIdentity(reserved, {
         preserveProviderObjectId: true,
         shutdownPolicy,
       });
+      const { sandboxAuthToken, expectedSandboxId } = restoredReplacement;
 
       // A restored sandbox runs the snapshot's binaries whatever the provider
       // exports at launch, so the snapshot's version is the authoritative one.
@@ -1231,7 +1303,16 @@ export class SandboxLifecycleManager
       // ready handler only fills a row with nothing recorded yet.
       this.storage.updateSandboxRuntimeVersion(snapshotRuntimeVersion);
 
-      await this.stopPriorProviderSandbox();
+      const restoredStop = await this.stopPriorProviderSandbox(
+        false,
+        restoredReplacement.replacedSandboxId
+      );
+      await this.settleReplacedLedgerRow(
+        restoredReplacement.replacedSandboxId,
+        expectedSandboxId,
+        "restored_replaced",
+        restoredStop
+      );
 
       const launchEnvVars = await this.launchContext.getUserEnvVars();
       const agent = this.launchContext.resolveAgent(session);
@@ -1621,16 +1702,19 @@ export class SandboxLifecycleManager
   /**
    * Stop a sandbox that is about to be replaced before its provider handle is cleared.
    */
-  private async stopPriorProviderSandbox(requireConfirmation = false): Promise<void> {
+  private async stopPriorProviderSandbox(
+    requireConfirmation: boolean,
+    ledgerId: string | null
+  ): Promise<ReplacedStopOutcome> {
     const prior = this.storage.getSandbox();
     const providerObjectId = prior?.modal_object_id;
     if (!providerObjectId) {
-      return;
+      return "not_needed";
     }
 
     if (!this.canStopProviderSandbox()) {
       this.storage.updateSandboxModalObjectId(null);
-      return;
+      return "not_needed";
     }
 
     try {
@@ -1648,13 +1732,16 @@ export class SandboxLifecycleManager
       if (requireConfirmation && outcome !== "confirmed")
         throw new Error("Provider stop could not be dispatched before sandbox replacement");
       this.storage.updateSandboxModalObjectId(null);
+      return "stopped";
     } catch (error) {
+      await this.ledger.recordStopFailed(ledgerId, Date.now());
       if (requireConfirmation) throw error;
       this.storage.updateSandboxModalObjectId(null);
       this.log.warn("Provider stop failed before sandbox replacement", {
         provider_object_id: providerObjectId,
         error: error instanceof Error ? error.message : String(error),
       });
+      return "failed";
     }
   }
 
@@ -1883,6 +1970,7 @@ export class SandboxLifecycleManager
       this.storage.fenceSandboxGeneration();
     }
     this.storage.updateSandboxStatus("failed");
+    await this.ledger.recordEnd(ctx.sandbox.modal_sandbox_id, "spawn_failed", Date.now());
     this.recordSpawnFailure(ctx.now, ctx.sandbox.created_at);
     this.access.clearAccess();
     this.broadcaster.broadcast({ type: "sandbox_status", status: "failed" });
@@ -1927,6 +2015,7 @@ export class SandboxLifecycleManager
     const canStopProvider = this.canStopProviderSandbox();
     if (!canStopProvider) this.wsManager.sendToSandbox({ type: "shutdown" });
     this.storage.updateSandboxStatus("stale");
+    await this.ledger.recordEnd(sandbox.modal_sandbox_id, "error", Date.now());
     this.access.clearAccess();
     this.broadcaster.broadcast({ type: "sandbox_status", status: "stale" });
     const closeReason = {
@@ -1992,6 +2081,7 @@ export class SandboxLifecycleManager
       if (!this.isCurrentSandboxState(sandbox)) return "no_action";
       const held = this.holdFailedRetainedBoot(sandbox, reason);
       this.storage.updateSandboxStatus("failed");
+      await this.ledger.recordEnd(sandbox.modal_sandbox_id, "error", Date.now());
       const exhausted = this.recordSpawnFailure(Date.now(), sandbox.created_at);
       const tornDown = await this.tearDownFailedSandbox(reason, held);
       if (held) return "sandbox_failed";
@@ -2075,6 +2165,9 @@ export class SandboxLifecycleManager
     if (!row) return false;
     const generation = { sandboxId: row.modal_sandbox_id, createdAt: row.created_at };
     if (!this.storage.markSandboxReady(generation)) return false;
+    this.inBackground("sandbox_ledger_ready", () =>
+      this.ledger.recordReady(generation.sandboxId, timestamp)
+    );
     this.vmStartup.resolvePendingBridge(generation);
     this.log.info("sandbox.ready", {
       event: "sandbox.ready",
@@ -2165,13 +2258,17 @@ export class SandboxLifecycleManager
    * never receives the shutdown, and a cancelled session never resumes a
    * preserved one.
    */
-  async cancelSandbox(): Promise<void> {
+  async cancelSandbox(reason: SandboxEndReason = "stop_requested"): Promise<void> {
     const sandbox = this.storage.getSandbox();
     if (!shouldStopSandboxOnSessionCancel(sandbox?.status)) return;
     if (this.wsManager.getSandboxWebSocket()) {
       this.wsManager.sendToSandbox({ type: "shutdown" });
     }
     this.storage.updateSandboxStatus("stopped");
+    if (sandbox)
+      this.inBackground("sandbox_ledger_end", () =>
+        this.ledger.recordEnd(sandbox.modal_sandbox_id, reason, Date.now())
+      );
     if (sandbox?.modal_object_id && this.canStopProviderSandbox()) {
       await this.stopProviderSandboxSafely({
         reason: "session_cancelled",
@@ -2255,6 +2352,7 @@ export class SandboxLifecycleManager
       this.broadcaster.broadcast({ type: "sandbox_status", status: "failed" });
       this.reportSandboxError(error.message);
       this.recordSpawnFailure(Date.now(), generation.createdAt);
+      await this.ledger.recordEnd(generation.sandboxId, "spawn_failed", Date.now());
     }
     if (error.providerObjectId)
       await attemptRejectedStartupCleanup(

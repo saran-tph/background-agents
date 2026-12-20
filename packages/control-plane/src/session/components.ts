@@ -66,6 +66,8 @@ import type { McpServerLookup, SlackAgentNotifyLookup } from "../sandbox/lifecyc
 // The composition root shares the internal access collaborator with shutdown and lifecycle only.
 // oxlint-disable-next-line no-restricted-imports
 import { SandboxAccess } from "../sandbox/lifecycle/sandbox-access";
+import { D1SandboxLedger } from "../sandbox/lifecycle/sandbox-ledger";
+import { judgeOrphanStop } from "./orphan-stop";
 import { resolveLifecycleTimeouts } from "../sandbox/lifecycle/timeout-settings";
 import { McpServerStore } from "../db/mcp-servers";
 import { UserStore } from "../db/user-store";
@@ -518,6 +520,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
   );
   const shutdown = new SandboxShutdownCoordinator({
     log,
+    ledger: new D1SandboxLedger(db, log),
     store: new SandboxShutdownRepository(sql),
     provider: sandboxProvider,
     sandbox: sandboxRepository,
@@ -854,7 +857,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
       const pending = messageRepository.listPendingMessagesWithCreatedAt();
       return pending.length > 0 ? Math.max(...pending.map((message) => message.created_at)) : null;
     },
-    stopSandbox: () => lifecycleManager.cancelSandbox(),
+    stopSandbox: () => lifecycleManager.cancelSandbox("reconciler_idle"),
     hasProcessingMessage: () => messageRepository.getProcessingMessage() !== null,
     isSocketAttached: () => wsManager.getSandboxSocket() !== null,
     failProcessingMessage: (reason) => messageQueue.failStuckProcessingMessage(reason),
@@ -1114,6 +1117,24 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     archive: () => sessionLifecycleHandler.archive(),
     unarchive: () => sessionLifecycleHandler.unarchive(),
     expireDraft: () => sessionLifecycleHandler.expireDraft(),
+    stopOrphanedSandbox: async () => {
+      const session = sessionCoreRepository.getSession();
+      if (!session) return new Response("Session not found", { status: 404 });
+      const verdict = judgeOrphanStop(
+        {
+          sessionStatus: session.status,
+          sessionUpdatedAt: session.updated_at,
+          sandboxLastHeartbeat: sandboxRepository.getSandbox()?.last_heartbeat ?? null,
+          socketAttached: wsManager.getSandboxSocket() !== null,
+          processing: messageRepository.getProcessingMessage() !== null,
+          pendingMessages: messageRepository.listPendingMessages().length,
+        },
+        Date.now()
+      );
+      if (verdict !== "stop") return Response.json({ status: "kept", reason: verdict });
+      await lifecycleManager.cancelSandbox("reconciler_idle");
+      return Response.json({ status: "requested" });
+    },
     reconcileIdle: async (_request, url) => {
       if (!sessionCoreRepository.getSession())
         return new Response("Session not found", { status: 404 });
@@ -1375,6 +1396,7 @@ function createLifecycleManager(deps: LifecycleManagerDeps): SandboxLifecycleMan
     access,
     config,
     imageBuildLookup,
-    backgroundTasks
+    backgroundTasks,
+    new D1SandboxLedger(db, createLogger("sandbox-ledger", {}, parseLogLevel(env.LOG_LEVEL)))
   );
 }

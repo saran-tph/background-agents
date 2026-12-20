@@ -26,6 +26,11 @@ import { DEFAULT_HEARTBEAT_CONFIG, isDeadSandboxStatus } from "../sandbox/lifecy
 import { interruptionMessage, SANDBOX_REPLACED_ERROR } from "./interruption-messages";
 import { legacyShutdownRecord } from "./legacy-shutdown-record";
 import type { SandboxShutdownStorage } from "./sandbox-ports";
+import {
+  sandboxEndReasonForShutdown,
+  type SandboxEndReason,
+  type SandboxLedger,
+} from "../sandbox/lifecycle/sandbox-ledger";
 import type { SessionCoreRepository } from "./session-core-repository";
 import type { MessageRepository } from "./message-repository";
 import type { MessageFailureService } from "./message-failure-service";
@@ -73,6 +78,7 @@ interface ShutdownDependencies {
   /** Re-derives session status after any interrupted message has been persisted. */
   reconcileStatusFromMessages(): Promise<void>;
   retireAccess(): void;
+  ledger?: SandboxLedger;
   now?: () => number;
   log?: Logger;
 }
@@ -921,6 +927,7 @@ export class SandboxShutdownCoordinator {
       this.broadcast({ type: "snapshot_saved", imageId: result.imageId, reason });
       if (result.sourceStopped) {
         this.deps.sandbox.updateSandboxStatus("stopped");
+        this.recordLedgerEnd(reason);
         this.deps.retireAccess();
         this.broadcast({ type: "sandbox_status", status: "stopped" });
       } else if (
@@ -1053,6 +1060,7 @@ export class SandboxShutdownCoordinator {
         : null;
     });
     this.announce(next);
+    if (emergency) this.endLedgerRow("error");
     if (failure) this.deps.failures.deliver(failure);
     this.broadcast({ type: "processing_status", isProcessing: false });
     this.deps.background.submit(() => this.deps.reconcileStatusFromMessages(), {
@@ -1122,6 +1130,7 @@ export class SandboxShutdownCoordinator {
     const row = this.deps.sandbox.getSandbox();
     if (row && !isDeadSandboxStatus(row.status)) {
       this.deps.sandbox.updateSandboxStatus("stale");
+      this.endLedgerRow("unknown");
       this.broadcast({ type: "sandbox_status", status: "stale" });
     }
     this.deps.retireAccess();
@@ -1641,8 +1650,23 @@ export class SandboxShutdownCoordinator {
     }
   }
 
+  private recordLedgerEnd(reason: string | undefined): void {
+    this.endLedgerRow(sandboxEndReasonForShutdown(reason));
+  }
+
+  private endLedgerRow(reason: SandboxEndReason): void {
+    const ledger = this.deps.ledger;
+    const sandboxId = this.deps.sandbox.getSandbox()?.modal_sandbox_id;
+    if (!ledger || !sandboxId) return;
+    const endedAt = this.now();
+    this.deps.background.submit(() => ledger.recordEnd(sandboxId, reason, endedAt), {
+      name: "sandbox_ledger_end",
+    });
+  }
+
   private finish(state: ShutdownRecord): void {
     this.deps.sandbox.updateSandboxStatus("stopped");
+    this.recordLedgerEnd(state.reason);
     this.deps.retireAccess();
     this.publish({ ...state, phase: "saved", sourceRetired: true });
     this.broadcast({ type: "sandbox_status", status: "stopped" });

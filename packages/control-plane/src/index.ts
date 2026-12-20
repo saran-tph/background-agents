@@ -17,7 +17,7 @@ import { SessionIndexStore } from "./db/session-index";
 import type { SqlDatabase } from "./db/sql-database";
 import { createCloudflareBackgroundTasks } from "./cloudflare/background-tasks";
 import { createCloudflareEnv, type WorkerBindings } from "./cloudflare/platform";
-import { findScheduledJob } from "./scheduled-jobs";
+import { findScheduledJobs } from "./scheduled-jobs";
 import type { Env } from "./types";
 
 const logger = createLogger("worker");
@@ -56,26 +56,33 @@ export default {
     bindings: WorkerBindings,
     ctx: ExecutionContext
   ): Promise<void> {
-    const job = findScheduledJob(event.cron);
-    if (!job) {
+    const jobs = findScheduledJobs(event.cron);
+    if (jobs.length === 0) {
       logger.warn("Unknown scheduled trigger", { cron: event.cron });
       return;
     }
     const env = createCloudflareEnv(bindings);
     const runId = crypto.randomUUID();
     const correlation = { trace_id: runId, request_id: runId };
-    await job.run(
-      {
-        env,
-        // oxlint-disable-next-line local/no-restricted-syntax -- scheduled composition root: the one cron env.DB read
-        db: env.DB,
-        sessions: createSessionRuntimeClient(env, correlation),
-        backgroundTasks: createCloudflareBackgroundTasks(ctx),
-        log: logger,
-        correlation,
-      },
-      Date.now()
-    );
+    const deps = {
+      env,
+      // oxlint-disable-next-line local/no-restricted-syntax -- scheduled composition root: the one cron env.DB read
+      db: env.DB,
+      sessions: createSessionRuntimeClient(env, correlation),
+      backgroundTasks: createCloudflareBackgroundTasks(ctx),
+      log: logger,
+      correlation,
+    };
+    const outcomes = await Promise.allSettled(jobs.map((job) => job.run(deps, Date.now())));
+    for (const [index, outcome] of outcomes.entries()) {
+      if (outcome.status === "rejected") {
+        logger.error("Scheduled job failed", {
+          job: jobs[index]!.name,
+          cron: event.cron,
+          error: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason),
+        });
+      }
+    }
   },
 
   /**

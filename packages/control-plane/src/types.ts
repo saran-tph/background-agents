@@ -16,6 +16,7 @@ import type { Ec2SandboxApi } from "./sandbox/ec2-api";
  */
 export interface EnvConfig {
   IDLE_SESSION_RECONCILER_ENFORCE?: string;
+  SANDBOX_ORPHAN_SWEEP_ENFORCE?: string;
   // Secrets
   GITHUB_CLIENT_ID?: string;
   GITHUB_CLIENT_SECRET?: string;

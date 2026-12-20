@@ -2,6 +2,7 @@ import { publishAppHome } from "../app-home";
 import { handleChannelTrigger } from "../channel-trigger";
 import { isDmDispatchable } from "../dm-utils";
 import { AGENT_SESSION_STOPPED_EVENT, handleAgentSessionStopped } from "./session-stopped";
+import { handleSandboxStatusCommand, parseSandboxStatusCommand } from "./sandbox-status";
 import type { BackgroundTaskScheduler, Env } from "../types";
 import {
   handleAppMention,
@@ -43,6 +44,21 @@ export async function handleSlackEvent(
   }
   if (event.type === "app_home_opened" && event.tab === "home" && event.user) {
     await publishAppHome(env, event.user);
+    return;
+  }
+  if (
+    (event.type === "app_mention" || isDmDispatchable(event)) &&
+    event.user &&
+    event.channel &&
+    event.ts &&
+    event.text &&
+    parseSandboxStatusCommand(event.text)
+  ) {
+    await handleSandboxStatusCommand(
+      { channel: event.channel, user: event.user, threadTs: event.thread_ts ?? event.ts },
+      env,
+      traceId
+    );
     return;
   }
   if (isDmDispatchable(event)) {

@@ -21,6 +21,7 @@ import { IMAGE_BUILD_SCHEDULER_CRON, runImageBuildScheduler } from "./image-buil
 import type { CorrelationContext, Logger } from "./logger";
 import type { BackgroundTasks } from "./platform-ports";
 import { createScheduler } from "./scheduler/factory";
+import { createSandboxOrphanSweep } from "./sandbox/sandbox-orphan-sweep";
 import {
   ABANDONED_DRAFT_SWEEP_CRON,
   AbandonedDraftSweep,
@@ -83,6 +84,16 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
     },
   },
   {
+    name: "sandbox_orphan_sweep",
+    cron: IDLE_SESSION_SWEEP_CRON,
+    async run({ env, db, sessions, log }, nowMs) {
+      await createSandboxOrphanSweep(db, sessions, log).run(
+        nowMs,
+        env.SANDBOX_ORPHAN_SWEEP_ENFORCE === "true"
+      );
+    },
+  },
+  {
     name: "abandoned_draft_sweep",
     cron: ABANDONED_DRAFT_SWEEP_CRON,
     async run({ db, sessions, log }, nowMs) {
@@ -98,4 +109,8 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
 /** The job bound to `cron`, or `undefined` when no job runs on that expression. */
 export function findScheduledJob(cron: string): ScheduledJob | undefined {
   return SCHEDULED_JOBS.find((job) => job.cron === cron);
+}
+
+export function findScheduledJobs(cron: string): ScheduledJob[] {
+  return SCHEDULED_JOBS.filter((job) => job.cron === cron);
 }

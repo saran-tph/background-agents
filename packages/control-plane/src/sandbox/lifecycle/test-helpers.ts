@@ -16,6 +16,7 @@ import { COMPATIBLE_RUNTIME_VERSION } from "../../image-builds/test-helpers";
 import { createLogger } from "../../logger";
 import type { BackgroundTasks } from "../../platform-ports";
 import type { ImageBuildLookup } from "./image-selection";
+import type { SandboxLedger } from "./sandbox-ledger";
 import {
   SandboxAccess,
   type SandboxAccessDependencies,
@@ -474,7 +475,8 @@ export function createTestLifecycleManager(
   shutdown: SandboxShutdownLifecycle,
   config: SandboxLifecycleConfig & Pick<SandboxAccessDependencies, "sandboxDashboardUrlBuilder">,
   imageBuildLookup?: ImageBuildLookup,
-  backgroundTasks?: BackgroundTasks
+  backgroundTasks?: BackgroundTasks,
+  ledger?: SandboxLedger
 ): SandboxLifecycleManager {
   const access = new SandboxAccess({
     storage,
@@ -500,7 +502,8 @@ export function createTestLifecycleManager(
     access,
     config,
     imageBuildLookup,
-    backgroundTasks
+    backgroundTasks,
+    ledger
   );
 }
 

@@ -1,3 +1,4 @@
+import type { SandboxLedger } from "../sandbox/lifecycle/sandbox-ledger";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SandboxEvent } from "@open-inspect/shared/types/sandbox-events";
 import type { SandboxProvider } from "../sandbox/provider";
@@ -59,7 +60,10 @@ function provider(overrides: Partial<SandboxProvider> = {}): SandboxProvider {
   } as SandboxProvider;
 }
 
-function fixture(providerValue = provider(), options: { durable?: boolean } = {}) {
+function fixture(
+  providerValue = provider(),
+  options: { durable?: boolean; ledger?: SandboxLedger } = {}
+) {
   let now = 100_000;
   const store = options.durable ? new DurableStore() : new MemoryStore();
   const calls: string[] = [];
@@ -123,6 +127,7 @@ function fixture(providerValue = provider(), options: { durable?: boolean } = {}
     onLifecycleChange: vi.fn(async () => undefined),
     reconcileStatusFromMessages: vi.fn(async () => undefined),
     retireAccess: vi.fn(() => calls.push("access-retired")),
+    ledger: options.ledger,
     now: () => now,
     log: { info: vi.fn(), warn: vi.fn() },
   };
@@ -750,6 +755,25 @@ describe("SandboxShutdownCoordinator", () => {
       phase: "saved",
       receipt: { artifactId: "final-save", captureKind: "shutdown" },
     });
+  });
+
+  it("ends the ledger row as error when an emergency shutdown marks the sandbox stale", async () => {
+    const ledger = {
+      recordStart: vi.fn(async () => {}),
+      recordReady: vi.fn(async () => {}),
+      recordEnd: vi.fn(async () => {}),
+      recordStopFailed: vi.fn(async () => {}),
+    };
+    const f = fixture(provider(), { ledger });
+    await readyWithoutDeadline(f);
+    await f.shutdown.requestShutdown("heartbeat_timeout", "emergency");
+    await Promise.all(f.backgroundTasks.map((task) => task()));
+
+    expect(ledger.recordEnd).toHaveBeenCalledWith(
+      GENERATION.sandboxId,
+      "error",
+      expect.any(Number)
+    );
   });
 
   describe("checkpoint recovery exclusion", () => {

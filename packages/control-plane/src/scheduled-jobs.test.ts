@@ -12,6 +12,8 @@ import type { BackgroundTasks } from "./platform-ports";
 import { createScheduler } from "./scheduler/factory";
 import type * as AbandonedDraftSweepModule from "./session/abandoned-draft-sweep";
 import type * as IdleSessionReconcilerModule from "./session/idle-session-reconciler";
+import type * as SandboxOrphanSweepModule from "./sandbox/sandbox-orphan-sweep";
+import { createSandboxOrphanSweep } from "./sandbox/sandbox-orphan-sweep";
 import {
   ABANDONED_DRAFT_SWEEP_CRON,
   AbandonedDraftSweep,
@@ -23,6 +25,7 @@ import {
   SCHEDULED_JOBS,
   SCHEDULER_TICK_CRON,
   findScheduledJob,
+  findScheduledJobs,
   type ScheduledJobDeps,
 } from "./scheduled-jobs";
 import type { Env } from "./types";
@@ -52,10 +55,16 @@ vi.mock("./session/idle-session-reconciler", async (importOriginal) => ({
   createIdleSessionSweep: vi.fn(() => ({ run: idleSweepRun })),
 }));
 
-const { schedulerTick, sweepRun, idleSweepRun } = vi.hoisted(() => ({
+vi.mock("./sandbox/sandbox-orphan-sweep", async (importOriginal) => ({
+  ...(await importOriginal<typeof SandboxOrphanSweepModule>()),
+  createSandboxOrphanSweep: vi.fn(() => ({ run: orphanSweepRun })),
+}));
+
+const { schedulerTick, sweepRun, idleSweepRun, orphanSweepRun } = vi.hoisted(() => ({
   schedulerTick: vi.fn(async () => ({})),
   sweepRun: vi.fn(async () => ({})),
   idleSweepRun: vi.fn(async () => ({})),
+  orphanSweepRun: vi.fn(async () => ({})),
 }));
 
 const DEPLOY_CONFIG = resolve(
@@ -99,9 +108,8 @@ describe("SCHEDULED_JOBS", () => {
 
   it("binds each cron expression to exactly one job, and the deploy's triggers to exactly those", () => {
     const crons = SCHEDULED_JOBS.map((job) => job.cron);
-    expect(new Set(crons).size).toBe(crons.length);
-    expect(new Set(SCHEDULED_JOBS.map((job) => job.name)).size).toBe(crons.length);
-    expect([...crons].sort()).toEqual(
+    expect(new Set(SCHEDULED_JOBS.map((job) => job.name)).size).toBe(SCHEDULED_JOBS.length);
+    expect([...new Set(crons)].sort()).toEqual(
       [
         SCHEDULER_TICK_CRON,
         IMAGE_BUILD_SCHEDULER_CRON,
@@ -109,9 +117,33 @@ describe("SCHEDULED_JOBS", () => {
         IDLE_SESSION_SWEEP_CRON,
       ].sort()
     );
-    expect([...deployedCronTriggers()].sort()).toEqual([...crons].sort());
-    for (const job of SCHEDULED_JOBS) expect(findScheduledJob(job.cron)).toBe(job);
+    expect([...deployedCronTriggers()].sort()).toEqual([...new Set(crons)].sort());
+    for (const job of SCHEDULED_JOBS) expect(findScheduledJob(job.cron)).toBeDefined();
     expect(findScheduledJob("0 0 * * *")).toBeUndefined();
+  });
+
+  it("lists every job bound to a shared cron, in registration order", () => {
+    expect(findScheduledJobs(IDLE_SESSION_SWEEP_CRON).map((job) => job.name)).toEqual([
+      "idle_session_sweep",
+      "sandbox_orphan_sweep",
+    ]);
+    expect(findScheduledJobs("0 0 * * *")).toEqual([]);
+  });
+
+  it("runs the orphan sweep on the idle cron in dry run unless the enforce flag is exactly true", async () => {
+    const deps = fakeDeps();
+    await findScheduledJobs(IDLE_SESSION_SWEEP_CRON)
+      .find((job) => job.name === "sandbox_orphan_sweep")!
+      .run(deps, 7_000);
+
+    expect(createSandboxOrphanSweep).toHaveBeenCalledWith(deps.db, deps.sessions, deps.log);
+    expect(orphanSweepRun).toHaveBeenCalledWith(7_000, false);
+
+    deps.env = { ...deps.env, SANDBOX_ORPHAN_SWEEP_ENFORCE: "true" } as Env;
+    await findScheduledJobs(IDLE_SESSION_SWEEP_CRON)
+      .find((job) => job.name === "sandbox_orphan_sweep")!
+      .run(deps, 8_000);
+    expect(orphanSweepRun).toHaveBeenLastCalledWith(8_000, true);
   });
 
   it("runs the every-minute tick: queue health in the background, the scheduler tick awaited", async () => {

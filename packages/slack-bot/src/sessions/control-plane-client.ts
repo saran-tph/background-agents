@@ -451,3 +451,62 @@ export async function readSessionWork(
     return "unknown";
   }
 }
+
+const sandboxLedgerRowSchema = z.object({
+  id: z.string(),
+  session_id: z.string(),
+  repo: z.string().nullable(),
+  started_at: z.number(),
+  ready_at: z.number().nullable(),
+  ended_at: z.number().nullable(),
+  end_reason: z.string().nullable(),
+  ended_by: z.string().nullable(),
+  last_activity_at: z.number().nullable(),
+});
+
+const sandboxLedgerReportSchema = z.object({
+  rows: z.array(sandboxLedgerRowSchema),
+  totals: z.object({
+    openCount: z.number(),
+    startedToday: z.number(),
+    endedToday: z.number(),
+    averageDurationMsEndedToday: z.number().nullable(),
+  }),
+});
+
+export type SandboxLedgerRow = z.infer<typeof sandboxLedgerRowSchema>;
+
+export type SandboxLedgerReport = z.infer<typeof sandboxLedgerReportSchema>;
+
+export type SandboxLedgerRead =
+  { ok: true; report: SandboxLedgerReport } | { ok: false; reason: "owner_only" | "unavailable" };
+
+export async function readSandboxLedger(
+  env: ControlPlaneEnv,
+  slackUserId: string,
+  options: { limit: number; openOnly: boolean },
+  traceId?: string
+): Promise<SandboxLedgerRead> {
+  const url = new URL("https://internal/internal/sandbox-ledger");
+  url.searchParams.set("slackUserId", slackUserId);
+  url.searchParams.set("limit", String(options.limit));
+  if (options.openOnly) url.searchParams.set("open", "1");
+  try {
+    const response = await signedControlPlaneFetch(
+      env,
+      { method: "GET", url: url.toString(), traceId },
+      { signal: AbortSignal.timeout(OUTBOUND_REQUEST_TIMEOUT_MS) }
+    );
+    if (response.status === 403) return { ok: false, reason: "owner_only" };
+    if (!response.ok) return { ok: false, reason: "unavailable" };
+    return { ok: true, report: sandboxLedgerReportSchema.parse(await response.json()) };
+  } catch (error) {
+    log.warn("control_plane.sandbox_ledger", {
+      trace_id: traceId,
+      error: error instanceof Error ? error : new Error(String(error)),
+    });
+    return { ok: false, reason: "unavailable" };
+  }
+}
+
+export type SandboxLedgerTotals = SandboxLedgerReport["totals"];

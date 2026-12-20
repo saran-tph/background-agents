@@ -6,6 +6,7 @@ import type { SandboxRow } from "../../session/types";
 import type { StopConfig } from "../provider";
 import type { SandboxAlarmResult, SandboxGeneration } from "./ports";
 import type { SandboxAccess } from "./sandbox-access";
+import type { SandboxEndReason } from "./sandbox-ledger";
 
 /** Generation-pinned facts captured by the manager before alarm effects can yield. */
 export interface WatchdogContext {
@@ -49,6 +50,7 @@ export interface WatchdogEffectsDependencies {
     failureMessage: string;
     level?: "warn" | "error";
   }) => Promise<boolean>;
+  recordLedgerEnd: (sandboxId: string | null, reason: SandboxEndReason) => Promise<void>;
   getLogger: () => Pick<Logger, "info" | "warn" | "error">;
 }
 
@@ -72,6 +74,7 @@ export async function failConnectTimeout(
     | "recordSpawnFailure"
     | "reportSandboxError"
     | "stopProviderSandboxSafely"
+    | "recordLedgerEnd"
     | "getLogger"
   >,
   elapsedMs: number,
@@ -84,6 +87,7 @@ export async function failConnectTimeout(
     timeout_ms: timeoutMs,
   });
   deps.storage.updateSandboxStatus("failed");
+  await deps.recordLedgerEnd(ctx.sandbox.modal_sandbox_id, "spawn_failed");
   const retriesExhausted = deps.recordSpawnFailure(ctx.now, ctx.sandbox.created_at);
   deps.access.clearAccess();
   const held = deps.shutdown.holdFailedRetainedBoot(
@@ -142,6 +146,7 @@ export async function terminateStaleHeartbeat(
     | "recordSpawnFailure"
     | "triggerSnapshot"
     | "stopProviderSandboxSafely"
+    | "recordLedgerEnd"
     | "getLogger"
   >,
   ageMs: number,
@@ -167,6 +172,7 @@ export async function terminateStaleHeartbeat(
     if (ownership !== "unmanaged") return "no_action";
   }
   deps.storage.updateSandboxStatus("stale");
+  await deps.recordLedgerEnd(ctx.sandbox.modal_sandbox_id, isBooting ? "spawn_failed" : "error");
   if (isBooting) deps.recordSpawnFailure(ctx.now, ctx.sandbox.created_at);
   deps.access.clearAccess();
   deps.broadcaster.broadcast({ type: "sandbox_status", status: "stale" });
@@ -208,6 +214,7 @@ export async function snapshotAndStopStaleSandbox(
     | "triggerSnapshot"
     | "shutdown"
     | "stopProviderSandboxSafely"
+    | "recordLedgerEnd"
     | "getLogger"
   >,
   ctx: WatchdogContext
@@ -248,6 +255,7 @@ export async function stopForInactivity(
     | "usesProviderManagedStop"
     | "triggerSnapshot"
     | "stopProviderSandboxSafely"
+    | "recordLedgerEnd"
     | "getLogger"
   >,
   ctx: WatchdogContext
@@ -258,6 +266,7 @@ export async function stopForInactivity(
 
   // Block reconnect before retiring access or yielding to capture/stop.
   deps.storage.updateSandboxStatus("stopped");
+  await deps.recordLedgerEnd(ctx.sandbox.modal_sandbox_id, "done_idle_timeout");
   deps.access.clearAccess();
   deps.broadcaster.broadcast({ type: "sandbox_status", status: "stopped" });
 

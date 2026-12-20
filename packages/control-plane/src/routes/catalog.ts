@@ -18,6 +18,7 @@ import { autofixRoutes } from "./autofix";
 import { automationRoutes } from "./automations";
 import { browserAuthRoutes } from "./browser-auth";
 import { channelBindingRoutes } from "./channel-bindings";
+import { sandboxLedgerRoutes } from "./sandbox-ledger";
 import { commitSigningRoutes } from "./commit-signing";
 import { environmentSecretsRoutes } from "./environment-secrets";
 import { environmentRoutes } from "./environments";
@@ -64,6 +65,7 @@ export const catalog: readonly RouteModule[] = [
   teamRoutes,
   teamSettingsRoutes,
   channelBindingRoutes,
+  sandboxLedgerRoutes,
 
   // Session management, then the agent-initiated Slack notification
   sessionRoutes,
