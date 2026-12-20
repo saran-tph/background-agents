@@ -20,10 +20,14 @@ function hexOf(value: string): string {
   return Array.from(new TextEncoder().encode(value), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+function percentEscapedLowerOf(value: string): string {
+  return encodeURIComponent(value).replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase());
+}
+
 function variantsOf(value: string): string[] {
   const forms = new Set<string>();
   for (const base of [value, jsonEscaped(value)]) {
-    for (const form of [base, encodeURIComponent(base), base64Of(base), base64UrlOf(base), hexOf(base), jsonEscaped(base)]) {
+    for (const form of [base, encodeURIComponent(base), percentEscapedLowerOf(base), base64Of(base), base64UrlOf(base), hexOf(base), jsonEscaped(base)]) {
       forms.add(form);
       forms.add(form.toUpperCase());
     }

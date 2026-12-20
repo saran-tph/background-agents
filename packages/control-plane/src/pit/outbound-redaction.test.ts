@@ -38,4 +38,12 @@ describe("redactOutbound", () => {
     expect(out).not.toContain(SECRET.toUpperCase());
     expect(out).not.toContain(hex.toUpperCase());
   });
+
+  it("replaces lowercase percent-escapes of a secret", () => {
+    const slashed = "sk/live+abcdef123456";
+    const lower = encodeURIComponent(slashed).replace(/%[0-9A-F]{2}/g, (escape) => escape.toLowerCase());
+    const out = redactOutbound(`x ${lower} y`, outboundSecretValues({ API_TOKEN: slashed }));
+    expect(lower).toContain("%2f");
+    expect(out).not.toContain(lower);
+  });
 });
