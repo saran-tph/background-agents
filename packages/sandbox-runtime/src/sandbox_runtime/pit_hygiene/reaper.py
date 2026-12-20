@@ -67,6 +67,10 @@ def _allowed(cfg: HygieneConfig, proc: Proc, ctx: Context) -> bool:
     return any(re.fullmatch(pat, proc.exe) for pat in cfg.allow_executables)
 
 
+def _leak_pattern(patterns: tuple[str, ...], cfg: HygieneConfig, proc: Proc, ctx: Context) -> bool:
+    return not _allowed(cfg, proc, ctx) and _matches(patterns, proc)
+
+
 def _service_name(cfg: HygieneConfig, proc: Proc) -> bool:
     names = {proc.exe_name, proc.cmdline[0].rsplit("/", 1)[-1] if proc.cmdline else proc.name}
     return any(re.fullmatch(pat, n) for pat in cfg.service_executables for n in names)
@@ -106,6 +110,19 @@ def _ancestors(table: dict[int, Proc], pid: int) -> list[int]:
     return chain
 
 
+def _trusted(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context) -> set[int]:
+    anchors = {ctx.bridge_pid, ctx.supervisor_pid, ctx.harness_pid}
+    return {
+        pid
+        for pid, proc in table.items()
+        if (
+            _allowed(cfg, proc, ctx)
+            and not proc.listen_ports
+            and any(a in anchors for a in _ancestors(table, pid))
+        )
+    }
+
+
 def _protected(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context) -> set[int]:
     keep = {1, ctx.supervisor_pid, ctx.bridge_pid, ctx.harness_pid, ctx.own_pid, *ctx.baseline}
     keep.update(_ancestors(table, ctx.supervisor_pid))
@@ -113,15 +130,8 @@ def _protected(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context) -> set[
         keep.add(pid)
         keep |= tree_descendants(table, pid)
     keep.update(pid for pid, proc in table.items() if _harness_module(cfg, proc, ctx))
+    keep |= _trusted(table, cfg, ctx)
     return keep
-
-
-def _exempt(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context) -> set[int]:
-    return {
-        pid
-        for pid, proc in table.items()
-        if _allowed(cfg, proc, ctx) and not _is_orphan(table, pid, ctx.harness_pid)
-    }
 
 
 def _is_orphan(table: dict[int, Proc], pid: int, harness_pid: int) -> bool:
@@ -138,7 +148,6 @@ def _tick(
     cfg: HygieneConfig,
     ctx: Context,
     mark,
-    exempt: set[int],
 ) -> None:
     registered = _registered(table, ctx)
     chosen: set[int] = set()
@@ -167,14 +176,18 @@ def _tick(
     def live_groups() -> list[list[Proc]]:
         return [g for g in by_group.values() if not any(m.pid in chosen for m in g)]
 
-    def over_cap(patterns: tuple[str, ...], cap: int, label: str) -> None:
-        groups = _oldest_first([g for g in live_groups() if any(_matches(patterns, m) for m in g)])
+    def over_cap(
+        cfg: HygieneConfig, ctx: Context, patterns: tuple[str, ...], cap: int, label: str
+    ) -> None:
+        groups = _oldest_first(
+            [g for g in live_groups() if any(_leak_pattern(patterns, cfg, m, ctx) for m in g)]
+        )
         for g in groups[: max(0, len(groups) - cap)]:
             for m in g:
                 pick(m.pid, f"{label}_cap", BUDGET)
 
-    over_cap(cfg.dev_server_patterns, cfg.max_dev_servers, "dev_server")
-    over_cap(cfg.browser_patterns, cfg.max_browsers, "browser")
+    over_cap(cfg, ctx, cfg.dev_server_patterns, cfg.max_dev_servers, "dev_server")
+    over_cap(cfg, ctx, cfg.browser_patterns, cfg.max_browsers, "browser")
 
     port_groups = _oldest_first([g for g in live_groups() if any(m.listen_ports for m in g)])
     total_ports = sum(len(m.listen_ports) for g in port_groups for m in g)
@@ -184,7 +197,7 @@ def _tick(
         for m in g:
             pick(m.pid, "port_cap", BUDGET)
 
-    remaining = [g for g in live_groups() if not any(m.pid in exempt for m in g)]
+    remaining = live_groups()
     if remaining and sum(m.rss_mib for g in remaining for m in g) > cfg.agent_memory_mib:
         for m in max(remaining, key=lambda g: sum(m.rss_mib for m in g)):
             pick(m.pid, "memory_budget", BUDGET)
@@ -209,15 +222,14 @@ def _task_end(
             pid in registered
             or pr.listen_ports
             or _is_orphan(table, pid, ctx.harness_pid)
-            or _matches(cfg.dev_server_patterns, pr)
-            or _matches(cfg.browser_patterns, pr)
+            or _leak_pattern(cfg.dev_server_patterns, cfg, pr, ctx)
+            or _leak_pattern(cfg.browser_patterns, cfg, pr, ctx)
         ):
             mark(pid, "task_end", REAPED)
 
 
 def decide(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mode: Mode) -> list[Kill]:
     keep = _protected(table, cfg, ctx)
-    exempt = _exempt(table, cfg, ctx)
     zone = {pid: pr for pid, pr in table.items() if pid not in keep}
     chosen: dict[int, tuple[str, str]] = {}
 
@@ -227,7 +239,7 @@ def decide(table: dict[int, Proc], cfg: HygieneConfig, ctx: Context, mode: Mode)
     if mode == "task_end":
         _task_end(table, zone, cfg, ctx, mark)
     else:
-        _tick(table, zone, cfg, ctx, mark, exempt)
+        _tick(table, zone, cfg, ctx, mark)
 
     kills: list[Kill] = []
     seen: set[int] = set()

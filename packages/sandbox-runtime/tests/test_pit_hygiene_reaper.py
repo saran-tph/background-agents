@@ -300,3 +300,68 @@ def test_inactivity_needs_heartbeat_or_activity_silence():
         inactivity_reason(NOW, last_heartbeat=NOW - 10, last_activity=NOW - 901, cfg=cfg)
         == "no_activity"
     )
+
+
+def _allowlisted(pid, ppid, started=NOW - 30, pgid=None, exe="/usr/bin/git", cmd=None):
+    return p(pid, ppid, "git", cmd or [exe, "push"], started=started, pgid=pgid, exe=exe)
+
+
+@pytest.mark.parametrize("mode", ["task_end", "tick"])
+def test_bridge_owned_allowlisted_git_survives(mode):
+    rows = fake_sandbox()
+    rows[70] = _allowlisted(70, 11)
+    assert 70 not in killed_pids(decide(rows, HygieneConfig(), CTX, mode=mode))
+
+
+@pytest.mark.parametrize("mode", ["task_end", "tick"])
+def test_supervisor_owned_allowlisted_git_survives(mode):
+    rows = fake_sandbox()
+    rows[71] = _allowlisted(71, 10)
+    assert 71 not in killed_pids(decide(rows, HygieneConfig(), CTX, mode=mode))
+
+
+def test_harness_owned_allowlisted_git_survives_tick_after_grace():
+    rows = fake_sandbox()
+    rows[72] = _allowlisted(72, 12, started=NOW - 700)
+    assert 72 not in killed_pids(decide(rows, HygieneConfig(), CTX, mode="tick"))
+
+
+def test_allowlisted_git_outside_every_anchor_is_an_orphan_after_grace():
+    rows = fake_sandbox()
+    rows[73] = p(73, 1, "bash", ["bash", "-c", "x"], started=NOW - 700)
+    rows[74] = _allowlisted(74, 73, started=NOW - 700)
+    assert 74 in killed_pids(decide(rows, HygieneConfig(), CTX, mode="tick"))
+    assert 74 in killed_pids(decide(rows, HygieneConfig(), CTX, mode="task_end"))
+
+
+def test_orphan_allowlisted_git_inside_grace_is_spared_by_tick():
+    rows = fake_sandbox()
+    rows[75] = _allowlisted(75, 1, started=NOW - 30)
+    assert 75 not in killed_pids(decide(rows, HygieneConfig(), CTX, mode="tick"))
+
+
+def test_allowlisted_git_is_not_browser_matched_by_its_argv():
+    rows = fake_sandbox()
+    rows[76] = _allowlisted(76, 1, started=NOW - 30, cmd=["/usr/bin/git", "clone", "chrome.git"])
+    kills = decide(rows, HygieneConfig(max_browsers=0), CTX, mode="tick")
+    assert 76 not in killed_pids(kills)
+
+
+def test_memory_budget_exemption_is_per_pid_not_per_process_group():
+    rows = fake_sandbox()
+    rows[77] = _allowlisted(77, 11, pgid=80)
+    rows[78] = p(78, 12, "python", ["python", "build.py"], started=NOW - 10, pgid=80, rss=4000)
+    ctx = replace(CTX, baseline=frozenset(rows) - {78})
+    kills = decide(rows, HygieneConfig(agent_memory_mib=3072), ctx, mode="tick")
+    budget = next(k for k in kills if 78 in k.pids)
+    assert budget.code == "PROCESS_BUDGET_EXCEEDED"
+    assert 77 not in killed_pids(kills)
+    assert budget.pgid is None and budget.pids == frozenset({78})
+
+
+def test_a_listening_allowlisted_process_under_the_bridge_is_still_reaped_at_task_end():
+    rows = fake_sandbox()
+    rows[79] = p(
+        79, 11, "gh", ["/usr/bin/gh", "serve"], started=NOW - 700, ports=(8600,), exe="/usr/bin/gh"
+    )
+    assert 79 in killed_pids(decide(rows, HygieneConfig(), CTX, mode="task_end"))
