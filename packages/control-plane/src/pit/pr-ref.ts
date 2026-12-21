@@ -174,7 +174,7 @@ export function parsePrRef(raw: string): PrRef | null {
   if (bare) return { number: Number(bare[1]), owner: null, repo: null, url: null };
   const url = URL_RE.exec(trimmed);
   if (url) {
-    const [, owner, repo, num] = url;
+    const [, owner = "", repo = "", num = ""] = url;
     return {
       number: Number(num),
       owner,

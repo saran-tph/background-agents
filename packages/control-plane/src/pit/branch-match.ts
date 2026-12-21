@@ -1,4 +1,4 @@
-import { intentWithoutLeadingSpan } from "./pr-ref";
+import { intentWithoutLeadingSpan } from "./pr-ref.js";
 
 const SEGMENT_SPLIT = /[/_.-]/;
 
