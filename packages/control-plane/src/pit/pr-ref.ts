@@ -94,7 +94,71 @@ const WHOLE_MESSAGE_REFUSALS = new Set([
   "skipped",
   "skipping",
   "leave",
+  "forget",
+  "standby",
+  "avoid",
+  "instead",
+  "rather",
+  "alternatively",
+  "nvm",
+  "tomorrow",
+  "tonight",
+  "soon",
 ]);
+const HOLD_PHRASES: readonly (readonly string[])[] = [
+  ["stand", "by"],
+  ["second", "thought"],
+  ["keep", "it", "open"],
+  ["keep", "open"],
+  ["or", "keep"],
+  ["scrap", "that"],
+  ["scrap", "it"],
+  ["scrap", "this"],
+  ["forget", "it"],
+  ["forget", "that"],
+  ["forget", "about", "it"],
+  ["never", "mind"],
+  ["hold", "on"],
+  ["hold", "off"],
+  ["on", "hold"],
+  ["hang", "on"],
+  ["ask", "me", "first"],
+  ["ask", "me", "before"],
+  ["next", "week"],
+  ["this", "evening"],
+  ["in", "an", "hour"],
+  ["after", "lunch"],
+  ["when", "i", "say"],
+  ["wait", "for", "me"],
+  ["undo", "it"],
+  ["undo", "this"],
+  ["undo", "that"],
+  ["undo", "the", "merge"],
+  ["abort", "it"],
+  ["abort", "this"],
+  ["abort", "that"],
+  ["abort", "the", "merge"],
+  ["revert", "it"],
+  ["revert", "this"],
+  ["revert", "that"],
+  ["revert", "the", "merge"],
+  ["rollback", "it"],
+  ["rollback", "this"],
+  ["rollback", "that"],
+  ["rollback", "the", "merge"],
+  ["pause", "it"],
+  ["pause", "this"],
+  ["pause", "that"],
+  ["pause", "the", "merge"],
+  ["cancel", "it"],
+  ["cancel", "this"],
+  ["cancel", "that"],
+  ["cancel", "the", "merge"],
+  ["stop", "it"],
+  ["stop", "this"],
+  ["stop", "that"],
+  ["stop", "the", "merge"],
+];
 const CONDITION_PAIRS = [
   ["as", "long", "as"],
   ["so", "long", "as"],
@@ -481,45 +545,79 @@ export function prNumbersNamed(text: string): number[] {
   return unwrapped === null ? [] : numbersIn(intentHead(unwrapped));
 }
 
-function authorisedBy(
+function clauseIsQuestion(clause: Clause): boolean {
+  const first = clause.words[0] ?? "";
+  const questionStart =
+    QUESTION_STARTS.has(first) && !LEAD_IN_PAIRS.has(`${first} ${clause.words[1] ?? ""}`);
+  return clause.question || questionStart;
+}
+
+function hardRefusal(
   text: string,
   verbs: readonly string[],
   session: SessionRepo | undefined
 ): boolean {
-  if (text.length > PIT_INTENT_MAX_CHARS) return false;
+  if (text.length > PIT_INTENT_MAX_CHARS) return true;
   const unwrapped = unwrapLeadingSpan(foldText(text));
-  if (unwrapped === null) return false;
-  const folded = unwrapped;
-  if (ALLOWED_TEXT.test(folded)) return false;
-  const head = intentHead(folded);
-  if (numbersIn(head).length > 1) return false;
+  if (unwrapped === null) return true;
+  if (ALLOWED_TEXT.test(unwrapped)) return true;
+  const head = intentHead(unwrapped);
+  if (numbersIn(head).length > 1) return true;
   const clauses = clausesOf(stripCode(head));
   const flat = clauses.flatMap((clause) => clause.words);
   const slots = new Set<number>();
   flat.forEach((word, index) => {
     if (index > 0 && SLOT_WORDS.has(flat[index - 1] ?? "")) slots.add(index);
   });
-  if (flat.some((word, index) => !slots.has(index) && saysNotWord(word))) return false;
-  if (negatesByPhrase(flat)) return false;
+  if (flat.some((word, index) => !slots.has(index) && saysNotWord(word))) return true;
+  if (negatesByPhrase(flat)) return true;
+  if (
+    HOLD_PHRASES.some((phrase) =>
+      flat.some((_, index) => phrase.every((word, offset) => flat[index + offset] === word))
+    )
+  ) {
+    return true;
+  }
   if (
     CONDITION_PAIRS.some((pair) =>
       flat.some((_, index) => pair.every((word, offset) => flat[index + offset] === word))
     )
   ) {
-    return false;
+    return true;
   }
-  if (verbs.includes("merge") && flat.includes("cancel")) return false;
+  if (verbs.includes("merge") && flat.includes("cancel")) return true;
   const reported = flat.some((word, index) => {
     if (word !== "mean") return false;
     return flat
       .slice(index + 1, index + 4)
       .some((next) => NUMBER_TOKEN.test(next) || QUALIFIED_RE.test(next));
   });
-  if (reported) return false;
+  if (reported) return true;
   const mentions = mentionsIn(flat);
-  if (session !== undefined && mentions.some((mention) => !sameRepo(mention, session)))
-    return false;
-  const pronounsAllowed = refsIn(flat) <= 1;
+  if (session !== undefined && mentions.some((mention) => !sameRepo(mention, session))) return true;
+  return clauses.some(
+    (clause) => clauseIsQuestion(clause) && clause.words.some((word) => verbs.includes(word))
+  );
+}
+
+export function hasHardRefusal(
+  text: string,
+  verbs: readonly string[],
+  session?: SessionRepo
+): boolean {
+  return hardRefusal(text, verbs, session);
+}
+
+function authorisedBy(
+  text: string,
+  verbs: readonly string[],
+  session: SessionRepo | undefined
+): boolean {
+  if (hardRefusal(text, verbs, session)) return false;
+  const unwrapped = unwrapLeadingSpan(foldText(text));
+  if (unwrapped === null) return false;
+  const clauses = clausesOf(stripCode(intentHead(unwrapped)));
+  const pronounsAllowed = refsIn(clauses.flatMap((clause) => clause.words)) <= 1;
   let occurrences = 0;
   let imperative = false;
   let lead = 0;
@@ -529,14 +627,9 @@ function authorisedBy(
   )
     lead++;
   for (const [clauseIndex, clause] of clauses.entries()) {
-    const first = clause.words[0] ?? "";
-    const questionStart =
-      QUESTION_STARTS.has(first) && !LEAD_IN_PAIRS.has(`${first} ${clause.words[1] ?? ""}`);
-    const question = clause.question || questionStart;
     for (let index = 0; index < clause.words.length; index++) {
       if (!verbs.includes(clause.words[index] ?? "")) continue;
       occurrences++;
-      if (question) return false;
       const compound = verbs.includes("merge") && opensPullRequest(clause.words, index);
       const inLead = clauseIndex === lead || compound || !verbs.includes("merge");
       if (
@@ -548,6 +641,11 @@ function authorisedBy(
     }
   }
   return occurrences > 0 && imperative;
+}
+
+export function quotableText(text: string): string | null {
+  const intent = normalizeSlackMarkup(text);
+  return intent === null ? null : stripCode(foldText(intent));
 }
 
 export function asksFor(text: string, verbs: readonly string[], session?: SessionRepo): boolean {

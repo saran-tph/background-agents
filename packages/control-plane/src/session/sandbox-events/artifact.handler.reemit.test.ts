@@ -31,7 +31,7 @@ function prEvent(artifactId: string): ArtifactIngress {
     artifactId,
     url: "https://github.com/acme/web/pull/12",
     metadata: { number: 12, repoOwner: "acme", repoName: "web" },
-  } as ArtifactIngress;
+  } as unknown as ArtifactIngress;
 }
 
 describe("re-emitted PR artifacts keep their first opened time", () => {

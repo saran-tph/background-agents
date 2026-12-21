@@ -13,6 +13,7 @@ import {
   MERGE_VERBS,
   PIT_INTENT_MAX_CHARS,
   asksFor,
+  hasHardRefusal,
   namesPullRequest,
   normalizeSlackMarkup,
   opensAndMerges,
@@ -22,6 +23,11 @@ import {
   type PrRef,
   type SessionRepo,
 } from "../pit/pr-ref";
+import {
+  JUDGE_REASONS_BEFORE_MODEL,
+  type IntentJudge,
+  type JudgeRequest,
+} from "../pit/intent-judge";
 import { resolvePitRole } from "../pit/roles";
 import { isHumanTurn } from "../pit/turn-source";
 import type { Logger } from "../logger";
@@ -81,6 +87,18 @@ export interface PullRequestActionDeps {
   mergeEnabled: boolean;
   log: Logger;
   recordEvent: (type: string, data: Record<string, unknown>) => void;
+  intentJudge?: IntentJudge;
+}
+
+type SoftCode = "not_imperative" | "pr_not_named" | "base_not_named" | "base_mismatch";
+
+interface Finding {
+  code: SoftCode;
+  soft: boolean;
+  event: string;
+  status: number;
+  error: string;
+  audit: Record<string, unknown>;
 }
 
 export type PrActionResult =
@@ -169,27 +187,31 @@ export class PullRequestActionService {
     const repo = this.resolveRepo(ref, intent);
     if ("error" in repo)
       return this.refuse("pit.pr_close_refused", 403, `Close refused: ${repo.error}`, audit);
-    if (!asksFor(intent, CLOSE_VERBS, repo.repo)) {
-      return this.refuse(
-        "pit.pr_close_refused",
-        403,
-        "Close refused: your latest message does not ask to close a PR",
-        audit
-      );
-    }
+    const deferred: Finding[] = [];
+    const askFinding: Finding | null = asksFor(intent, CLOSE_VERBS, repo.repo)
+      ? null
+      : {
+          code: "not_imperative",
+          soft: !hasHardRefusal(intent, CLOSE_VERBS, repo.repo),
+          event: "pit.pr_close_refused",
+          status: 403,
+          error: "Close refused: your latest message does not ask to close a PR",
+          audit,
+        };
     const named = prNumbersNamed(intent);
-    if (
-      named.length !== 1 ||
-      named[0] !== ref.number ||
-      !namesPullRequest(intent, ref, repo.repo)
-    ) {
-      return this.refuse(
-        "pit.pr_close_refused",
-        403,
-        "Close refused: your latest message does not name this PR",
-        audit
-      );
-    }
+    const namingFinding: Finding | null =
+      named.length === 1 && named[0] === ref.number && namesPullRequest(intent, ref, repo.repo)
+        ? null
+        : {
+            code: "pr_not_named",
+            soft: named.length === 0,
+            event: "pit.pr_close_refused",
+            status: 403,
+            error: "Close refused: your latest message does not name this PR",
+            audit,
+          };
+    const early = this.holdSoft(deferred, askFinding) ?? this.holdSoft(deferred, namingFinding);
+    if (early !== null) return early;
     const requester = this.deps.requesterLabel;
     if (requester === null) {
       return this.refuse(
@@ -211,6 +233,19 @@ export class PullRequestActionService {
     }
 
     const slug = `${repo.repo.repoOwner}/${repo.repo.repoName}`;
+    const judged = await this.consultJudge(deferred, () => ({
+      sessionId: this.deps.sessionId,
+      action: "close",
+      toolPr: ref.number,
+      toolPrBase: null,
+      repo: repo.repo,
+      turnText: intent,
+      openedFresh: this.openedFresh(repo.repo),
+      flaggedBases: [],
+      flaggedBase: null,
+      nowMs: this.now(),
+    }));
+    if (judged !== null) return judged;
     const scope = await this.deps.resolveCredentialScope(this.deps.sessionId);
     const target = { owner: repo.repo.repoOwner, name: repo.repo.repoName, number: ref.number };
     const current = await this.readPullRequest(target, scope, "pit.pr_close_refused", audit);
@@ -329,16 +364,34 @@ export class PullRequestActionService {
     const repo = this.resolveRepo(ref, intent);
     if ("error" in repo)
       return this.refuse("pit.pr_merge_refused", 403, `Merge refused: ${repo.error}`, audit);
-    if (!asksFor(intent, MERGE_VERBS, repo.repo)) {
-      return this.refuse(
-        "pit.pr_merge_refused",
-        403,
-        'Merge refused: your latest message must ask to merge; say "merge PR <number>" or "create PR to <base> and merge it"',
-        audit
-      );
-    }
-    const mismatch = this.prNamingRefusal(intent, ref.number, repo.repo);
-    if (mismatch !== null) return this.refuse("pit.pr_merge_refused", 403, mismatch, audit);
+    const deferred: Finding[] = [];
+    const askFinding: Finding | null = asksFor(intent, MERGE_VERBS, repo.repo)
+      ? null
+      : {
+          code: "not_imperative",
+          soft: !hasHardRefusal(intent, MERGE_VERBS, repo.repo),
+          event: "pit.pr_merge_refused",
+          status: 403,
+          error:
+            'Merge refused: your latest message must ask to merge; say "merge PR <number>" or "create PR to <base> and merge it"',
+          audit,
+        };
+    const askHeld = this.holdSoft(deferred, askFinding);
+    if (askHeld !== null) return askHeld;
+    const naming = this.prNamingRefusal(intent, ref.number, repo.repo);
+    const namingFinding: Finding | null =
+      naming === null
+        ? null
+        : {
+            code: "pr_not_named",
+            soft: naming.soft,
+            event: "pit.pr_merge_refused",
+            status: 403,
+            error: naming.message,
+            audit,
+          };
+    const early = this.holdSoft(deferred, namingFinding);
+    if (early !== null) return early;
 
     const slug = `${repo.repo.repoOwner}/${repo.repo.repoName}`;
     const repoPolicy = this.deps.pitPolicy?.repos[slug.toLowerCase()];
@@ -399,22 +452,32 @@ export class PullRequestActionService {
     const wrongBase = targets.find((target) => !sameText(target, pre.baseBranch));
     const nextStep = `; say "merge PR ${ref.number} into ${pre.baseBranch}"`;
     if (flagged) {
-      if (targets.length > 1) {
-        return this.refuse(
-          "pit.pr_merge_refused",
-          403,
-          `Merge refused: your message names more than one base (${targets.join(", ")}); say "merge PR ${ref.number} into ${pre.baseBranch}"`,
-          audit
-        );
-      }
-      if (wrongBase !== undefined) {
-        return this.refuse(
-          "pit.pr_merge_refused",
-          403,
-          `Your message names ${wrongBase} but the PR targets ${pre.baseBranch}`,
-          audit
-        );
-      }
+      const multipleBases: Finding | null =
+        targets.length > 1
+          ? {
+              code: "base_mismatch",
+              soft: true,
+              event: "pit.pr_merge_refused",
+              status: 403,
+              error: `Merge refused: your message names more than one base (${targets.join(", ")}); say "merge PR ${ref.number} into ${pre.baseBranch}"`,
+              audit,
+            }
+          : null;
+      const heldMultiple = this.holdSoft(deferred, multipleBases);
+      if (heldMultiple !== null) return heldMultiple;
+      const wrongFinding: Finding | null =
+        wrongBase === undefined
+          ? null
+          : {
+              code: "base_mismatch",
+              soft: true,
+              event: "pit.pr_merge_refused",
+              status: 403,
+              error: `Your message names ${wrongBase} but the PR targets ${pre.baseBranch}`,
+              audit,
+            };
+      const heldWrong = this.holdSoft(deferred, wrongFinding);
+      if (heldWrong !== null) return heldWrong;
       if (!onlyFillerAfterBase(scoped, pre.baseBranch)) {
         return this.refuse(
           "pit.pr_merge_refused",
@@ -423,14 +486,18 @@ export class PullRequestActionService {
           audit
         );
       }
-      if (!namesBranch(sentence, pre.baseBranch)) {
-        return this.refuse(
-          "pit.pr_merge_refused",
-          403,
-          `Merge refused: a flagged base must be named in the same sentence as the merge; say "merge PR ${ref.number} into ${pre.baseBranch}"`,
-          audit
-        );
-      }
+      const baseFinding: Finding | null = namesBranch(sentence, pre.baseBranch)
+        ? null
+        : {
+            code: "base_not_named",
+            soft: true,
+            event: "pit.pr_merge_refused",
+            status: 403,
+            error: `Merge refused: a flagged base must be named in the same sentence as the merge; say "merge PR ${ref.number} into ${pre.baseBranch}"`,
+            audit,
+          };
+      const heldBase = this.holdSoft(deferred, baseFinding);
+      if (heldBase !== null) return heldBase;
     }
     if (repoPolicy.protectedBranches.some((branch) => sameText(branch, pre.headBranch))) {
       return this.refuse(
@@ -441,12 +508,15 @@ export class PullRequestActionService {
       );
     }
     if (!flagged && wrongBase !== undefined) {
-      return this.refuse(
-        "pit.pr_merge_refused",
-        403,
-        `Your message names ${wrongBase} but the PR targets ${pre.baseBranch}${nextStep}`,
-        audit
-      );
+      const heldPlain = this.holdSoft(deferred, {
+        code: "base_mismatch",
+        soft: true,
+        event: "pit.pr_merge_refused",
+        status: 403,
+        error: `Your message names ${wrongBase} but the PR targets ${pre.baseBranch}${nextStep}`,
+        audit,
+      });
+      if (heldPlain !== null) return heldPlain;
     }
     if (pre.mergeableState !== "clean") {
       return this.refuse(
@@ -463,6 +533,39 @@ export class PullRequestActionService {
         "Merge refused: the head commit is not known yet",
         audit
       );
+    }
+    const judgeConsulted = deferred.length > 0 && this.deps.intentJudge !== undefined;
+    const judged = await this.consultJudge(deferred, () => ({
+      sessionId: this.deps.sessionId,
+      action: "merge",
+      toolPr: ref.number,
+      toolPrBase: pre.baseBranch,
+      repo: repo.repo,
+      turnText: raw ?? "",
+      openedFresh: this.openedFresh(repo.repo),
+      flaggedBases: repoPolicy.noMergeBranches,
+      flaggedBase: flagged ? pre.baseBranch : null,
+      nowMs: this.now(),
+    }));
+    if (judged !== null) return judged;
+    if (judgeConsulted) {
+      const again = await this.readMergeState(target, scope, audit);
+      if (again.kind === "error") return again;
+      const now = again.pr;
+      const drifted =
+        now.baseBranch !== pre.baseBranch ||
+        (pre.headSha !== undefined && now.headSha !== pre.headSha) ||
+        now.lifecycleState !== pre.lifecycleState ||
+        now.isDraft !== pre.isDraft ||
+        now.mergeableState !== pre.mergeableState;
+      if (drifted) {
+        return this.refuse(
+          "pit.pr_merge_refused",
+          409,
+          `Hint: PR #${ref.number} changed while the judge ran (base, head, state, draft, or checks); say the merge again`,
+          audit
+        );
+      }
     }
 
     const method = input.method ?? "squash";
@@ -499,8 +602,79 @@ export class PullRequestActionService {
     });
   }
 
-  private prNamingRefusal(intent: string, number: number, repo: RepoIdentity): string | null {
-    const now = (this.deps.now ?? Date.now)();
+  private holdSoft(deferred: Finding[], finding: Finding | null): Refusal | null {
+    if (finding === null) return null;
+    if (!finding.soft || this.deps.intentJudge === undefined) {
+      return this.refuse(finding.event, finding.status, finding.error, finding.audit);
+    }
+    deferred.push(finding);
+    return null;
+  }
+
+  private async consultJudge(
+    deferred: Finding[],
+    request: () => JudgeRequest
+  ): Promise<Refusal | null> {
+    const judge = this.deps.intentJudge;
+    const [first] = deferred;
+    if (judge === undefined || first === undefined) return null;
+    try {
+      const built = request();
+      const outcome = await judge.judge(built);
+      const decision = outcome.approved ? "approved" : "refused";
+      const codes = deferred.map((finding) => finding.code);
+      const reason = outcome.approved ? null : outcome.reason;
+      this.deps.log.info("pit.judge_used", {
+        session_id: this.deps.sessionId,
+        action: built.action,
+        pr_number: built.toolPr,
+        decision,
+        codes,
+        reason,
+      });
+      this.deps.recordEvent("pit.judge_used", {
+        action: built.action,
+        prNumber: built.toolPr,
+        decision,
+        codes,
+        reason,
+      });
+      if (outcome.approved) return null;
+      const text = JUDGE_REASONS_BEFORE_MODEL.has(outcome.reason)
+        ? first.error
+        : `Hint: ${first.error}`;
+      return this.refuse(first.event, first.status, text, first.audit);
+    } catch {
+      return this.refuse(first.event, first.status, first.error, first.audit);
+    }
+  }
+
+  private openedFresh(repo: RepoIdentity): Array<{ number: number; openedMinutesAgo: number }> {
+    const now = this.now();
+    return earliestOpened(this.deps.openedByThisSession())
+      .filter(
+        (candidate) =>
+          sameText(candidate.repoOwner, repo.repoOwner) &&
+          sameText(candidate.repoName, repo.repoName) &&
+          candidate.openedAt !== undefined &&
+          now - candidate.openedAt <= PULL_REQUEST_OPEN_WINDOW_MS
+      )
+      .map((candidate) => ({
+        number: candidate.number,
+        openedMinutesAgo: Math.floor((now - (candidate.openedAt ?? now)) / 60_000),
+      }));
+  }
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  private prNamingRefusal(
+    intent: string,
+    number: number,
+    repo: RepoIdentity
+  ): { message: string; soft: boolean } | null {
+    const now = this.now();
     const isFresh = (candidate: { openedAt?: number }): boolean =>
       candidate.openedAt !== undefined && now - candidate.openedAt <= PULL_REQUEST_OPEN_WINDOW_MS;
     const candidates = earliestOpened(this.deps.openedByThisSession()).filter(
@@ -511,7 +685,10 @@ export class PullRequestActionService {
     if (opensAndMerges(intent)) {
       const first = named[0];
       if (first !== undefined && (named.length > 1 || first !== number)) {
-        return `Merge refused: your message names PR #${first}, not #${number}; say "merge PR ${first}"`;
+        return {
+          message: `Merge refused: your message names PR #${first}, not #${number}; say "merge PR ${first}"`,
+          soft: false,
+        };
       }
       if (first === undefined) {
         const fresh = candidates
@@ -519,25 +696,41 @@ export class PullRequestActionService {
           .map((candidate) => candidate.number)
           .sort((a, b) => a - b);
         if (fresh.length > 1) {
-          return `Merge refused: I opened ${listedPrs(fresh)} - tell me which to merge`;
+          return {
+            message: `Merge refused: I opened ${listedPrs(fresh)} - tell me which to merge`,
+            soft: false,
+          };
         }
       }
       const own = candidates.find((candidate) => candidate.number === number);
       if (own === undefined) {
-        return `Merge refused: this session did not open PR #${number}; in one message, merge only the PR you open`;
+        return {
+          message: `Merge refused: this session did not open PR #${number}; in one message, merge only the PR you open`,
+          soft: false,
+        };
       }
       return isFresh(own)
         ? null
-        : `Merge refused: PR #${number} was opened more than 60 minutes ago; open a new PR in this message, then merge it`;
+        : {
+            message: `Merge refused: PR #${number} was opened more than 60 minutes ago; open a new PR in this message, then merge it`,
+            soft: false,
+          };
     }
     if (named.length > 0) {
       return named.length === 1 && named[0] === number
         ? null
-        : `Merge refused: your message does not name this PR; say "merge PR ${number}"`;
+        : {
+            message: `Merge refused: your message does not name this PR; say "merge PR ${number}"`,
+            soft: false,
+          };
     }
     return candidates.some((candidate) => candidate.number === number)
       ? null
-      : "Merge refused: your message does not name this PR, and this session did not open it for a pronoun";
+      : {
+          message:
+            "Merge refused: your message does not name this PR, and this session did not open it for a pronoun",
+          soft: true,
+        };
   }
 
   private async checkBaseAfterMerge(

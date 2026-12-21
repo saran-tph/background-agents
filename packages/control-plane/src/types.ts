@@ -64,6 +64,7 @@ export interface EnvConfig {
   PIT_OWNER_SLACK_IDS?: string;
   PIT_OWNER_WEB_USER_IDS?: string;
   PIT_MERGE_ENABLED?: string;
+  PIT_JUDGE_ENABLED?: string;
   PIT_CLASSIFIER_ANTHROPIC_BASE_URL?: string;
   GITHUB_BOT_USERNAME: string; // GitHub App bot login used for self-origin checks
   ENABLE_NOOP_PROVIDER?: string; // "true" exposes the noop test model provider

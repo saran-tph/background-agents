@@ -77,9 +77,9 @@ describe("mergeSentence keeps dotted branch names whole", () => {
 describe("leading mentions and Slack markup", () => {
   it("treats a leading @Pit as lead-in, not as the opener", () => {
     expect(opensAndMerges("@Pit create PR to main and merge it")).toBe(true);
-    expect(opensAndMerges(normalizeSlackMarkup("<@U0BOTID> create PR to main and merge it"))).toBe(
-      true
-    );
+    expect(
+      opensAndMerges(normalizeSlackMarkup("<@U0BOTID> create PR to main and merge it") ?? "")
+    ).toBe(true);
   });
   it("replaces link markup with its URL and drops mentions", () => {
     expect(normalizeSlackMarkup("<https://x.dev/a|label main> go")).toBe(" https://x.dev/a  go");

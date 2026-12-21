@@ -156,6 +156,9 @@ import { SessionBudgetHandler } from "./http/handlers/session-budget.handler";
 import { PullRequestHandler } from "./http/handlers/pull-request.handler";
 import { PullRequestActionHandler } from "./http/handlers/pull-request-action.handler";
 import { PullRequestActionService, readPinnedTurn, requesterLabelOf } from "./pull-request-actions";
+import { IntentJudge, NO_CHANNEL_CONTEXT, intentJudgeEnabled } from "../pit/intent-judge";
+import { SqlJudgeBudget } from "../pit/judge-budget";
+import { createTextCompletion } from "../llm/text-completion";
 import { parsePitOwners } from "../pit/roles";
 import { parsePullRequestArtifactMetadata } from "./pull-request-snapshot";
 import { ParticipantsHandler } from "./http/handlers/participants.handler";
@@ -973,6 +976,13 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
       owners: parsePitOwners(env.PIT_OWNER_SLACK_IDS),
       webOwners: parsePitOwners(env.PIT_OWNER_WEB_USER_IDS),
       mergeEnabled: env.PIT_MERGE_ENABLED === "true",
+      intentJudge: intentJudgeEnabled(env.PIT_JUDGE_ENABLED)
+        ? new IntentJudge({
+            complete: createTextCompletion({ db, env }),
+            budget: new SqlJudgeBudget(sql),
+            channelContext: NO_CHANNEL_CONTEXT,
+          })
+        : undefined,
       log: requestLog,
       recordEvent: (type, data) =>
         eventRepository.createEvent({

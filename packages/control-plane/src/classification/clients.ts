@@ -120,7 +120,7 @@ export class ClassificationUpstreamError extends Error {
   }
 }
 
-async function post(
+export async function post(
   fetchImpl: typeof fetch,
   url: string,
   headers: Record<string, string>,
