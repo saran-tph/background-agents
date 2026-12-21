@@ -351,7 +351,7 @@ describe("adversarial flagged-base table (owner, main)", () => {
     ["merge 12 (because 13)", "R"],
     ["merge 12 into main (because 13)", "R"],
     ["'merge 12 into main' because close 13", "R"],
-    ["`merge 12 into main`", "R"],
+    ["`merge 12 into main`", "A"],
     ["```\nmerge 12 into main\n```", "R"],
     ["> merge 12 into main", "R"],
     ['"merge 12 into main"', "R"],

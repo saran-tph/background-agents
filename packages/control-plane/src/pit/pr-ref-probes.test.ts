@@ -51,7 +51,7 @@ const cases: Array<[string, string, string, "A" | "R"]> = [
   ["merge", "12", "mеrge 12", "R"],
   ["merge", "12", "ｍｅｒｇｅ 12", "R"],
   ["merge", "12", "> merge 12", "R"],
-  ["merge", "12", "`merge 12`", "R"],
+  ["merge", "12", "`merge 12`", "A"],
   ["merge", "12", "merge 12\nno, don't", "R"],
   ["merge", "12", "merge 12\n\nActually, no.", "R"],
   [

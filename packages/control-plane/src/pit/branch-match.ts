@@ -1,3 +1,5 @@
+import { intentWithoutLeadingSpan } from "./pr-ref";
+
 const SEGMENT_SPLIT = /[/_.-]/;
 
 const tokens = (value: string): string[] =>
@@ -44,7 +46,7 @@ const cleanWord = (word: string): string =>
 export function namesBranch(text: string, base: string): boolean {
   const wanted = base.toLowerCase();
   if (wanted === "") return false;
-  const words = text.split(/\s+/).map(cleanWord);
+  const words = intentWithoutLeadingSpan(text).split(/\s+/).map(cleanWord);
   for (let i = 0; i + 1 < words.length; i++) {
     if (TARGET_PREPOSITIONS.has(words[i] ?? "") && words[i + 1] === wanted) return true;
   }
@@ -54,7 +56,7 @@ export function namesBranch(text: string, base: string): boolean {
 const TARGET_CHAIN_WORDS = new Set(["and", "&", "or", "then", "also"]);
 
 export function branchTargetsAfter(text: string): string[] {
-  const raw = text.split(/\s+/);
+  const raw = intentWithoutLeadingSpan(text).split(/\s+/);
   const words = raw.map(cleanWord);
   const targets: string[] = [];
   const isTarget = (word: string): boolean =>
@@ -110,7 +112,7 @@ const TAIL_WORD = /^([a-z]+)[.,!?;:]*$/;
 export function onlyFillerAfterBase(text: string, base: string): boolean {
   const wanted = base.toLowerCase();
   if (wanted === "") return false;
-  const raw = text
+  const raw = intentWithoutLeadingSpan(text)
     .split(/\s+/)
     .filter((word) => word !== "")
     .map((word) => word.toLowerCase());

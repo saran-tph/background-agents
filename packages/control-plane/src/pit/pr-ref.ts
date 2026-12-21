@@ -230,6 +230,67 @@ function stripCode(text: string): string {
   return stripDelimited(stripDelimited(stripDelimited(kept.join("\n"), "`"), '"'), "'");
 }
 
+const LEADING_SPAN_FILLER = new Set([
+  "please",
+  "pls",
+  "plz",
+  "thanks",
+  "thank",
+  "you",
+  "now",
+  "asap",
+  "ok",
+  "okay",
+  "ty",
+]);
+const LEADING_SPAN_FILLER_MAX_WORDS = 4;
+const LEADING_SPAN_INSTRUCTION =
+  /^(merge|close)\s+(pr\s+|pull request\s+)?#?(\d{1,6})(\s+(into|to)\s+([a-z0-9._/-]+))?$/;
+const LEADING_SPAN_FOLLOW_UP =
+  /^[,.;:]?\s*(and\s+)?then\s+(open|create|raise|make)\s+(a\s+|the\s+)?(pr\s+|pull request\s+)?(from\s+[a-z0-9._/-]+\s+|`[a-z0-9._/-]+`\s+)?(into|to|against)\s+`?[a-z0-9._/-]+`?\s*[.!]?$/;
+
+function tailAllowsUnwrap(tail: string): boolean {
+  const plain = tail.replace(/`/g, "").toLowerCase().trim();
+  if (plain.includes("?")) return false;
+  if (plain === "" || /^[\p{P}\s]+$/u.test(plain)) return true;
+  const words = plain
+    .split(/\s+/)
+    .map((word) => word.replace(/^\p{P}+|\p{P}+$/gu, ""))
+    .filter((word) => word !== "");
+  if (
+    words.length > 0 &&
+    words.length <= LEADING_SPAN_FILLER_MAX_WORDS &&
+    words.every((word) => LEADING_SPAN_FILLER.has(word))
+  )
+    return true;
+  return LEADING_SPAN_FOLLOW_UP.test(tail.toLowerCase().trim());
+}
+
+function unwrapLeadingSpan(text: string): string | null {
+  const lead = text.length - text.trimStart().length;
+  const rest = text.slice(lead);
+  if (!rest.startsWith("`") || rest.startsWith("```")) return text;
+  const close = rest.indexOf("`", 1);
+  if (close < 0) return text;
+  const content = rest.slice(1, close);
+  if (content.trim() === "" || content.includes("\n")) return text;
+  const after = rest.slice(close + 1);
+  if (!LEADING_SPAN_INSTRUCTION.test(content.trim().toLowerCase())) return null;
+  if (after !== "" && !/^[\s\p{P}]/u.test(after)) return null;
+  if (!tailAllowsUnwrap(after)) return null;
+  return content;
+}
+
+export function intentWithoutLeadingSpan(text: string): string {
+  const unwrapped = unwrapLeadingSpan(text);
+  return unwrapped === null ? "" : unwrapped;
+}
+
+export function authorText(text: string): string {
+  const unwrapped = unwrapLeadingSpan(foldText(text));
+  return unwrapped === null ? "" : stripCode(unwrapped);
+}
+
 function normalize(token: string): string {
   return token
     .toLowerCase()
@@ -388,7 +449,8 @@ function numbersIn(text: string): number[] {
 }
 
 export function prNumbersNamed(text: string): number[] {
-  return numbersIn(intentHead(foldText(text)));
+  const unwrapped = unwrapLeadingSpan(foldText(text));
+  return unwrapped === null ? [] : numbersIn(intentHead(unwrapped));
 }
 
 function authorisedBy(
@@ -397,7 +459,9 @@ function authorisedBy(
   session: SessionRepo | undefined
 ): boolean {
   if (text.length > PIT_INTENT_MAX_CHARS) return false;
-  const folded = foldText(text);
+  const unwrapped = unwrapLeadingSpan(foldText(text));
+  if (unwrapped === null) return false;
+  const folded = unwrapped;
   if (ALLOWED_TEXT.test(folded)) return false;
   const head = intentHead(folded);
   if (numbersIn(head).length > 1) return false;
@@ -458,11 +522,13 @@ export function asksFor(text: string, verbs: readonly string[], session?: Sessio
 
 export function namesPullRequest(text: string, ref: PrRef, session?: SessionRepo): boolean {
   if (text.length > PIT_INTENT_MAX_CHARS) return false;
+  const intent = unwrapLeadingSpan(foldText(text));
+  if (intent === null) return false;
   if (ref.url !== null) {
     const escaped = ref.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`${escaped}(?!\\d)`, "i").test(text);
+    return new RegExp(`${escaped}(?!\\d)`, "i").test(intent);
   }
-  const words = clausesOf(stripCode(foldText(text))).flatMap((clause) => clause.words);
+  const words = clausesOf(stripCode(intent)).flatMap((clause) => clause.words);
   const number = String(ref.number);
   return words.some((word) => {
     if (word === number || word === `#${number}`) return true;
