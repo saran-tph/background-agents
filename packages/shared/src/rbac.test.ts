@@ -65,7 +65,7 @@ describe("RBAC registry", () => {
   });
 
   it("contains unique, sorted permission identifiers", () => {
-    expect(PERMISSION_IDS).toHaveLength(48);
+    expect(PERMISSION_IDS).toHaveLength(50);
     expect(new Set(PERMISSION_IDS).size).toBe(PERMISSION_IDS.length);
     expect(PERMISSION_IDS).toEqual([...PERMISSION_IDS].sort());
   });
@@ -103,6 +103,18 @@ describe("RBAC registry", () => {
         role === "owner"
       );
     }
+  });
+
+  it("reserves feature flag changes for the Owner, and lets an Administrator read them", () => {
+    expect(permissionsForBuiltInRole("owner")).toContain("feature_flags.manage");
+    expect(permissionsForBuiltInRole("administrator")).not.toContain("feature_flags.manage");
+    expect(permissionsForBuiltInRole("administrator")).toContain("feature_flags.read");
+    for (const role of ["member", "viewer"] as const) {
+      expect(permissionsForBuiltInRole(role)).not.toContain("feature_flags.manage");
+      expect(permissionsForBuiltInRole(role)).not.toContain("feature_flags.read");
+    }
+    expect(isCustomRolePermission("feature_flags.manage")).toBe(false);
+    expect(isCustomRolePermission("feature_flags.read")).toBe(true);
   });
 
   it("grants member merges to Owner, Administrator, and eligible custom roles", () => {

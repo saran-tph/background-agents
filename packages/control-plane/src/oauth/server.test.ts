@@ -81,6 +81,7 @@ describe("OAuth metadata", () => {
     expect(readOnlyScopes(OPEN)).toEqual([
       "analytics.read",
       "automations.read",
+      "feature_flags.read",
       "sessions.read",
       "skills.read",
     ]);

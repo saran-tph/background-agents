@@ -28,6 +28,7 @@ import {
   AbandonedDraftSweep,
   SessionDraftExpiryClient,
 } from "./session/abandoned-draft-sweep";
+import { getEffectiveFlags } from "./flags/feature-flags";
 import { createIdleSessionSweep, IDLE_SESSION_SWEEP_CRON } from "./session/idle-session-reconciler";
 import type { SessionRuntimeClient } from "./session/runtime-client";
 import type { Env } from "./types";
@@ -78,9 +79,10 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
     name: "idle_session_sweep",
     cron: IDLE_SESSION_SWEEP_CRON,
     async run({ env, db, sessions, log }, nowMs) {
+      const flags = await getEffectiveFlags(env, db);
       await createIdleSessionSweep(new SessionIndexStore(db), sessions, log).run(
         nowMs,
-        env.IDLE_SESSION_RECONCILER_ENFORCE !== "true"
+        !flags.idle_reconciler_enforce.enabled
       );
     },
   },
@@ -88,9 +90,10 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
     name: "sandbox_orphan_sweep",
     cron: IDLE_SESSION_SWEEP_CRON,
     async run({ env, db, sessions, log }, nowMs) {
+      const flags = await getEffectiveFlags(env, db);
       await createSandboxOrphanSweep(db, sessions, log).run(
         nowMs,
-        env.SANDBOX_ORPHAN_SWEEP_ENFORCE === "true"
+        flags.orphan_sweep_enforce.enabled
       );
     },
   },

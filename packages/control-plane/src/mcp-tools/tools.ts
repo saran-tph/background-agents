@@ -48,6 +48,7 @@ import {
 } from "./definition";
 import { DISCOVERY_TOOLS } from "./discovery";
 import { SKILL_TOOLS } from "./skill-tools";
+import { FEATURE_FLAG_TOOLS } from "./feature-flag-tools";
 import { automationTargetsSchema, NO_FURTHER_NEEDS, targetUse } from "./permissions";
 
 /**
@@ -890,6 +891,7 @@ export const TOOLS: ToolDefinition[] = [
       client.post(`/automations/${encodeURIComponent(args.automation_id)}/trigger`, {}),
   }),
   ...SKILL_TOOLS,
+  ...FEATURE_FLAG_TOOLS,
   // Analytics: the web dashboard's Cost and Reliability tabs, over the sessions the owner can see.
   defineTool({
     name: "get_cost_analytics",

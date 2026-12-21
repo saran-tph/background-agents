@@ -58,7 +58,7 @@ export class PrPreviewWatchStore {
   async schedule(input: PreviewWatchInput, now: number): Promise<boolean> {
     const result = await this.db
       .prepare(
-        `INSERT OR IGNORE INTO pr_preview_watch
+        `INSERT INTO pr_preview_watch
            (session_id, pr_number, repo_owner, repo_name, head_sha, channel, thread_ts,
             status, attempts, created_at, updated_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 0, ?, ?)

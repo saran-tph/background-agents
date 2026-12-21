@@ -9,6 +9,7 @@ export function fakeToolClient(
     get?: (path: string, query?: unknown) => unknown;
     post?: (path: string, body?: unknown, options?: unknown) => unknown;
     patch?: (path: string, body?: unknown) => unknown;
+    put?: (path: string, body?: unknown) => unknown;
   },
   webAppUrl: string | null = null
 ) {
@@ -17,12 +18,14 @@ export function fakeToolClient(
     handlers.post?.(path, body, options)
   );
   const patch = vi.fn(async (path: string, body?: unknown) => handlers.patch?.(path, body));
+  const put = vi.fn(async (path: string, body?: unknown) => handlers.put?.(path, body));
   const client = {
     get,
     post,
     patch,
+    put,
     webAppUrl,
     withSignal: () => client,
   } as unknown as ControlPlaneClient;
-  return { client, get, post, patch };
+  return { client, get, post, patch, put };
 }

@@ -156,7 +156,8 @@ import { SessionBudgetHandler } from "./http/handlers/session-budget.handler";
 import { PullRequestHandler } from "./http/handlers/pull-request.handler";
 import { PullRequestActionHandler } from "./http/handlers/pull-request-action.handler";
 import { PullRequestActionService, readPinnedTurn, requesterLabelOf } from "./pull-request-actions";
-import { IntentJudge, NO_CHANNEL_CONTEXT, intentJudgeEnabled } from "../pit/intent-judge";
+import { getEffectiveFlags } from "../flags/feature-flags";
+import { IntentJudge, NO_CHANNEL_CONTEXT } from "../pit/intent-judge";
 import { SqlJudgeBudget } from "../pit/judge-budget";
 import { createTextCompletion } from "../llm/text-completion";
 import { parsePitOwners } from "../pit/roles";
@@ -937,6 +938,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     }
     const session = sessionCoreRepository.getSession();
     if (!session) return { status: 404, error: "Session not found" };
+    const flags = await getEffectiveFlags(env, db);
     const turn = readPinnedTurn(messageRepository);
     const author = turn ? participantRepository.getParticipantByUserId(turn.authorId) : null;
     return new PullRequestActionService({
@@ -975,8 +977,8 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
       outboundSecrets: await sessionOutboundSecrets(),
       owners: parsePitOwners(env.PIT_OWNER_SLACK_IDS),
       webOwners: parsePitOwners(env.PIT_OWNER_WEB_USER_IDS),
-      mergeEnabled: env.PIT_MERGE_ENABLED === "true",
-      intentJudge: intentJudgeEnabled(env.PIT_JUDGE_ENABLED)
+      mergeEnabled: flags.merge_enabled.enabled,
+      intentJudge: flags.intent_judge.enabled
         ? new IntentJudge({
             complete: createTextCompletion({ db, env }),
             budget: new SqlJudgeBudget(sql),

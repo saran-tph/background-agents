@@ -36,6 +36,7 @@ import { personalAccessTokenAdminRoutes } from "./personal-access-token-admin";
 import { personalAccessTokenRoutes } from "./personal-access-tokens";
 import { memoryRoutes } from "./memories";
 import { modelPreferencesRoutes } from "./model-preferences";
+import { featureFlagRoutes } from "./feature-flags";
 import { modelProviderAccountRoutes } from "./model-provider-accounts";
 import { modelProviderRoutes } from "./model-providers";
 import { modelProviderSecretMigrationRoutes } from "./model-provider-secret-migration";
@@ -86,6 +87,8 @@ export const catalog: readonly RouteModule[] = [
 
   // Model preferences
   modelPreferencesRoutes,
+
+  featureFlagRoutes,
 
   // Subscription provider account management and sandbox access broker
   modelProviderAccountRoutes,

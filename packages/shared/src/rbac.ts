@@ -55,6 +55,8 @@ export const PERMISSION_IDS = [
   "environments.secrets.manage",
   "environments.settings.manage",
   "environments.use",
+  "feature_flags.manage",
+  "feature_flags.read",
   "global_secrets.manage",
   "image_builds.read",
   "integrations.manage",
@@ -172,7 +174,10 @@ export const builtInRoleKeySchema = z.enum(BUILT_IN_ROLE_KEYS);
 export function permissionsForBuiltInRole(role: BuiltInRoleKey): PermissionId[] {
   if (role === "owner") return [...PERMISSION_IDS];
   if (role === "administrator") {
-    return PERMISSION_IDS.filter((permission) => permission !== "workspace.transfer_ownership");
+    return PERMISSION_IDS.filter(
+      (permission) =>
+        permission !== "workspace.transfer_ownership" && permission !== "feature_flags.manage"
+    );
   }
   const permissions = role === "member" ? MEMBER_PERMISSIONS : VIEWER_PERMISSIONS;
   return PERMISSION_IDS.filter((permission) => permissions.has(permission));
@@ -185,7 +190,7 @@ export function isRegisteredPermission(value: string): value is PermissionId {
 
 /** Reports whether a permission may be delegated through a custom role. */
 export function isCustomRolePermission(permission: PermissionId): boolean {
-  return permission !== "workspace.transfer_ownership";
+  return permission !== "workspace.transfer_ownership" && permission !== "feature_flags.manage";
 }
 
 const roleNameSchema = z.string().min(1);

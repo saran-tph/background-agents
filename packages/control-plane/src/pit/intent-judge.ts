@@ -104,10 +104,6 @@ export interface IntentJudgeDeps {
   channelContext: ChannelContextProvider;
 }
 
-export function intentJudgeEnabled(value: string | undefined): boolean {
-  return value === "true";
-}
-
 const judgeOutputSchema = z.object({
   asksToMerge: z.boolean().optional(),
   asksToClose: z.boolean().optional(),

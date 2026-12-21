@@ -6,7 +6,6 @@ import {
   IntentJudge,
   JUDGE_PROMPT_MESSAGE_CHARS,
   NO_CHANNEL_CONTEXT,
-  intentJudgeEnabled,
   type JudgeBudget,
   type JudgeRequest,
 } from "./intent-judge";
@@ -475,21 +474,6 @@ describe("intent judge budget", () => {
     await judgeWith(complete, budget).judge(request());
     expect(execSpy.mock.calls.length).toBe(3);
     expect(complete).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe("PIT_JUDGE_ENABLED toggle", () => {
-  it.each([
-    ["true", true],
-    ["TRUE", false],
-    ["True", false],
-    ["1", false],
-    ["yes", false],
-    [" true", false],
-    ["", false],
-    [undefined, false],
-  ])("PIT_JUDGE_ENABLED=%j enables the judge: %s", (value, enabled) => {
-    expect(intentJudgeEnabled(value)).toBe(enabled);
   });
 });
 

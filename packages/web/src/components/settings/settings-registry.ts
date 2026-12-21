@@ -311,6 +311,19 @@ export const SETTINGS_GROUPS = [
         ),
       },
       {
+        id: "feature-flags",
+        label: "Feature flags",
+        description: "Switch built engine features on or off",
+        keywords: "feature flags switch toggle merge judge sweep enforce owner",
+        icon: SparkleIcon,
+        visibility: anyOf("feature_flags.read"),
+        panel: lazyPanel(() =>
+          import("./feature-flags-settings").then(
+            ({ FeatureFlagsSettings }) => FeatureFlagsSettings
+          )
+        ),
+      },
+      {
         id: "data-controls",
         label: "Data Controls",
         description: "Review and restore archived sessions",
@@ -475,4 +488,19 @@ function getSettingsItem(category: SettingsCategory): SettingsItem {
     }
   }
   throw new Error(`Unknown settings category: ${category}`);
+}
+
+export function deniedSettingsCategoryLabel(
+  requested: string | null,
+  hasPermission: (permission: PermissionId) => boolean,
+  canEditTeam = false
+): string | null {
+  if (!requested) return null;
+  for (const group of SETTINGS_GROUPS) {
+    for (const item of group.items) {
+      if (item.id !== requested) continue;
+      return canViewSettingsCategory(item.id, hasPermission, canEditTeam) ? null : item.label;
+    }
+  }
+  return null;
 }

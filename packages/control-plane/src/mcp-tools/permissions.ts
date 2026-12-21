@@ -37,6 +37,7 @@ export const NO_FURTHER_NEEDS: ToolNeeds = { needed: [], lookUp: [] };
 export const TOOL_READ_SCOPES: readonly PersonalAccessTokenGrantablePermission[] = [
   "analytics.read",
   "automations.read",
+  "feature_flags.read",
   "sessions.read",
   "skills.read",
 ];

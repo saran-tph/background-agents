@@ -15,6 +15,7 @@ import { supportsRepoImages } from "@/lib/sandbox-provider";
 import { useCurrentUserAuthorization } from "@/hooks/use-current-user-authorization";
 import { useMeTeams } from "@/hooks/use-teams";
 import {
+  deniedSettingsCategoryLabel,
   getSettingsPanel,
   normalizeSettingsTab,
   resolveSettingsCategory,
@@ -147,11 +148,22 @@ function SettingsPageContent() {
     canEditTeam
   );
   const ActivePanel = getSettingsPanel(renderedCategory);
+  const deniedLabel = deniedSettingsCategoryLabel(tabParam, hasPermission, canEditTeam);
   const content = (
-    <Suspense fallback={null}>
-      {/* oxlint-disable-next-line react/static-components -- getSettingsPanel returns module-level components, so the type is stable across renders. */}
-      <ActivePanel />
-    </Suspense>
+    <>
+      {deniedLabel ? (
+        <p
+          role="status"
+          className="mb-4 rounded-md border border-border p-3 text-sm text-foreground"
+        >
+          You do not have access to {deniedLabel.toLowerCase()}. Ask an owner.
+        </p>
+      ) : null}
+      <Suspense fallback={null}>
+        {/* oxlint-disable-next-line react/static-components -- getSettingsPanel returns module-level components, so the type is stable across renders. */}
+        <ActivePanel />
+      </Suspense>
+    </>
   );
 
   if (isMobile) {

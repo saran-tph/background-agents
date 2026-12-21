@@ -49,7 +49,7 @@ export interface ControlPlaneClientConfig {
   webAppUrl?: string;
 }
 
-type HttpMethod = "GET" | "POST" | "PATCH";
+type HttpMethod = "GET" | "POST" | "PATCH" | "PUT";
 
 interface RequestOptions {
   query?: Record<string, string | number | undefined>;
@@ -208,6 +208,10 @@ export class ControlPlaneClient {
     options?: { headers?: Record<string, string> }
   ): Promise<unknown> {
     return this.sendJson("POST", path, { body, headers: options?.headers });
+  }
+
+  put(path: string, body: unknown): Promise<unknown> {
+    return this.sendJson("PUT", path, { body });
   }
 
   /** PATCH a JSON body to a control-plane path and parse the JSON response. */

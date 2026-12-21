@@ -101,6 +101,22 @@ function fakeDeps(): ScheduledJobDeps & {
   };
 }
 
+vi.mock("./flags/feature-flags", () => ({
+  getEffectiveFlags: async (env: {
+    IDLE_SESSION_RECONCILER_ENFORCE?: string;
+    SANDBOX_ORPHAN_SWEEP_ENFORCE?: string;
+  }) => ({
+    idle_reconciler_enforce: {
+      enabled: env.IDLE_SESSION_RECONCILER_ENFORCE === "true",
+      source: "env-default",
+    },
+    orphan_sweep_enforce: {
+      enabled: env.SANDBOX_ORPHAN_SWEEP_ENFORCE === "true",
+      source: "env-default",
+    },
+  }),
+}));
+
 describe("SCHEDULED_JOBS", () => {
   beforeEach(() => {
     vi.clearAllMocks();

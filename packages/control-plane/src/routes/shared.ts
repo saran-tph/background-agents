@@ -128,6 +128,7 @@ const AUDITED_ALLOWED_PERMISSIONS = new Set<PermissionId>([
   "environments.manage",
   "environments.secrets.manage",
   "environments.settings.manage",
+  "feature_flags.manage",
   "global_secrets.manage",
   "integrations.manage",
   "mcp_servers.manage",

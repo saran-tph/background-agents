@@ -167,6 +167,16 @@ export const PERSONAL_ACCESS_TOKEN_PERMISSION_COPY = {
     label: "Read provider accounts",
     description: "List connected model provider accounts",
   },
+  "feature_flags.read": {
+    group: "workspace",
+    label: "Read feature flags",
+    description: "List engine feature flags and their current state",
+  },
+  "feature_flags.manage": {
+    group: "workspace",
+    label: "Change feature flags",
+    description: "Turn built engine features on or off; Owner only",
+  },
 } as const satisfies Record<PersonalAccessTokenGrantablePermission, PermissionCopy>;
 
 /** Grantable permissions in display order: within each group, reads before writes. */

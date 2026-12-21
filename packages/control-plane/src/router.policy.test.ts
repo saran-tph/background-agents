@@ -63,11 +63,11 @@ describe("route policy table", () => {
   });
 
   it("publishes the complete canonical route catalog", () => {
-    expect(routes).toHaveLength(283);
+    expect(routes).toHaveLength(286);
 
     const paths = routes.map((route) => route.path);
-    expect(new Set(paths).size).toBe(219);
-    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(283);
+    expect(new Set(paths).size).toBe(222);
+    expect(new Set(routes.map((route) => `${route.method}:${route.path}`)).size).toBe(286);
     expect(routeFor("POST", "/sessions/session-1/sandbox-bootstrap")).toMatchObject({
       authentication: { kind: "handler-authenticated" },
       supportedScmProviders: "all",
@@ -1044,6 +1044,7 @@ describe("personal access token reach", () => {
         "GET /automations/:id/invocations",
         "GET /automations/:id/runs/:runId",
         "GET /environments",
+        "GET /feature-flags",
         "GET /me/teams",
         "GET /model-preferences",
         "GET /repos",
@@ -1069,6 +1070,7 @@ describe("personal access token reach", () => {
         "POST /skills/:id/reimport/preview",
         "POST /skills/import",
         "POST /skills/import/preview",
+        "PUT /feature-flags/:key",
       ].sort()
     );
   });
