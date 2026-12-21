@@ -11,6 +11,8 @@ import {
 import type { SqlResult, SqlStorage } from "./sql-storage";
 import { SessionStorageIntegrityError, type MessageRow } from "./types";
 import { initSchema } from "./schema";
+import { isHumanTurn } from "../pit/turn-source";
+import { slackMemberIdOf } from "../pit/roles";
 
 function messageRow(overrides: Partial<MessageRow> = {}): MessageRow {
   return {
@@ -938,4 +940,109 @@ describe("SessionAttachmentRepository", () => {
       expect(() => repository.getTotals()).toThrow(SessionStorageIntegrityError);
     }
   );
+});
+
+describe("processing message record author", () => {
+  const SLACK_ROW_ID = ["b1c46016a9a71267", "735100ae644bd411"].join("");
+  const SLACK_USER_ID = ["slack", ["U", "0", "ABC123"].join("")].join(":");
+  const WEB_ROW_ID = "web-row-1";
+  const WEB_USER_ID = "web-user-1";
+  const BOT_ROW_ID = "bot-row-1";
+  const BOT_USER_ID = "slack-bot";
+
+  function openRepository() {
+    const db = new DatabaseSync(":memory:");
+    const sql = createNodeSqlStorage(db).sql;
+    initSchema(sql);
+    const repository = new MessageRepository(
+      sql,
+      (closure) => closure(),
+      new SessionAttachmentRepository(sql),
+      new EventRepository(sql, (closure) => closure())
+    );
+    return {
+      repository,
+      addParticipant: (id: string, userId: string) =>
+        sql.exec("INSERT INTO participants (id, user_id, joined_at) VALUES (?, ?, 1)", id, userId),
+      addProcessingMessage: (id: string, authorId: string, source: string) =>
+        sql.exec(
+          `INSERT INTO messages (id, author_id, content, source, status, created_at, author_text)
+           VALUES (?, ?, 'merge 12', ?, 'processing', 5000, 'merge 12')`,
+          id,
+          authorId,
+          source
+        ),
+      disableForeignKeys: () => db.exec("PRAGMA foreign_keys = OFF"),
+      close: () => db.close(),
+    };
+  }
+
+  it("resolves a Slack author row to the participant's slack user id", () => {
+    const db = openRepository();
+    try {
+      db.addParticipant(SLACK_ROW_ID, SLACK_USER_ID);
+      db.addProcessingMessage("msg-slack", SLACK_ROW_ID, "slack");
+      const record = db.repository.getProcessingMessageRecord();
+      expect(record).toEqual({
+        id: "msg-slack",
+        authorId: SLACK_USER_ID,
+        content: "merge 12",
+        source: "slack",
+        intentText: "merge 12",
+      });
+      expect(record && isHumanTurn(record)).toBe(true);
+      expect(slackMemberIdOf(record?.authorId ?? null)).toBe(["U", "0", "ABC123"].join(""));
+    } finally {
+      db.close();
+    }
+  });
+
+  it("resolves a web author row to the web user id", () => {
+    const db = openRepository();
+    try {
+      db.addParticipant(WEB_ROW_ID, WEB_USER_ID);
+      db.addProcessingMessage("msg-web", WEB_ROW_ID, "web");
+      const record = db.repository.getProcessingMessageRecord();
+      expect(record?.authorId).toBe(WEB_USER_ID);
+      expect(record && isHumanTurn(record)).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps an unmatched author id raw and not a human turn", () => {
+    const db = openRepository();
+    try {
+      db.disableForeignKeys();
+      db.addProcessingMessage("msg-orphan", SLACK_ROW_ID, "slack");
+      const record = db.repository.getProcessingMessageRecord();
+      expect(record?.authorId).toBe(SLACK_ROW_ID);
+      expect(record && isHumanTurn(record)).toBe(false);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps a bot participant out of the human turns", () => {
+    const db = openRepository();
+    try {
+      db.addParticipant(BOT_ROW_ID, BOT_USER_ID);
+      db.addProcessingMessage("msg-bot", BOT_ROW_ID, "slack");
+      const slackBot = db.repository.getProcessingMessageRecord();
+      expect(slackBot?.authorId).toBe(BOT_USER_ID);
+      expect(slackBot && isHumanTurn(slackBot)).toBe(false);
+    } finally {
+      db.close();
+    }
+    const automation = openRepository();
+    try {
+      automation.addParticipant(BOT_ROW_ID, "github-bot");
+      automation.addProcessingMessage("msg-auto", BOT_ROW_ID, "automation");
+      const record = automation.repository.getProcessingMessageRecord();
+      expect(record?.authorId).toBe("github-bot");
+      expect(record && isHumanTurn(record)).toBe(false);
+    } finally {
+      automation.close();
+    }
+  });
 });

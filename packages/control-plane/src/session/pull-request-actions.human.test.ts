@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from "vitest";
 import { parsePitPolicy } from "../pit/policy";
 import type { Logger } from "../logger";
 import type { PullRequestSnapshot, SourceControlProvider } from "../source-control";
-import { PullRequestActionService, type PinnedTurn } from "./pull-request-actions";
+import { DatabaseSync } from "node:sqlite";
+import { createNodeSqlStorage } from "../node/sqlite-storage";
+import { EventRepository } from "./event-repository";
+import { MessageRepository } from "./message-repository";
+import { PullRequestActionService, readPinnedTurn, type PinnedTurn } from "./pull-request-actions";
+import { SessionAttachmentRepository } from "./session-attachment-repository";
+import { initSchema } from "./schema";
 
 const policy = parsePitPolicy(
   JSON.stringify({
@@ -195,5 +201,53 @@ describe("audit", () => {
       "pit.pr_merged",
       expect.objectContaining({ base_pinned: false })
     );
+  });
+});
+
+describe("merge from a stored processing message", () => {
+  function turnFromStorage(participantUserId: string, source: string): PinnedTurn | null {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const sql = createNodeSqlStorage(db).sql;
+      initSchema(sql);
+      const rowId = ["b1c46016a9a71267", "735100ae644bd411"].join("");
+      sql.exec(
+        "INSERT INTO participants (id, user_id, joined_at) VALUES (?, ?, 1)",
+        rowId,
+        participantUserId
+      );
+      sql.exec(
+        `INSERT INTO messages (id, author_id, content, source, status, created_at, author_text)
+         VALUES ('msg-1', ?, 'merge 12', ?, 'processing', 5000, 'merge 12')`,
+        rowId,
+        source
+      );
+      const repository = new MessageRepository(
+        sql,
+        (closure) => closure(),
+        new SessionAttachmentRepository(sql),
+        new EventRepository(sql, (closure) => closure())
+      );
+      return readPinnedTurn(repository);
+    } finally {
+      db.close();
+    }
+  }
+
+  it("merges when the stored Slack owner is the processing author", async () => {
+    const turn = turnFromStorage(["slack", ["U", "OWNER"].join("")].join(":"), "slack");
+    expect(turn?.authorId).toBe(["slack", ["U", "OWNER"].join("")].join(":"));
+    const h = harness(turn, { baseBranch: "release-1.0" });
+    expect(await h.service.mergePullRequest({ pr: "12" })).toMatchObject({ kind: "ok" });
+    expect(h.provider.mergePullRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses when the stored author is a bot participant", async () => {
+    const h = harness(turnFromStorage("slack-bot", "slack"), { baseBranch: "release-1.0" });
+    expect(await h.service.mergePullRequest({ pr: "12" })).toMatchObject({
+      kind: "error",
+      status: 403,
+    });
+    expect(h.provider.mergePullRequest).not.toHaveBeenCalled();
   });
 });

@@ -821,7 +821,10 @@ export class MessageRepository {
     intentText: string | null;
   } | null {
     const result = this.sql.exec(
-      "SELECT id, author_id, content, source, author_text FROM messages WHERE status = 'processing' LIMIT 1"
+      `SELECT m.id, COALESCE(p.user_id, m.author_id) AS author_id, m.content, m.source, m.author_text
+       FROM messages m
+       LEFT JOIN participants p ON p.id = m.author_id
+       WHERE m.status = 'processing' LIMIT 1`
     );
     const row = result.toArray()[0] as
       | {
