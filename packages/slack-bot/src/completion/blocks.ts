@@ -14,6 +14,7 @@ import type {
 import {
   escapeMrkdwnText,
   linkCtaBlock,
+  previewLinkText,
   sessionPageUrl,
   slackLink,
   splitIntoSlackSections,
@@ -167,6 +168,12 @@ export function buildCompletionBlocks(
 
   if (!hasPrArtifact && manualCreatePrUrl) {
     links.push({ label: "Create PR", url: manualCreatePrUrl, hosts: GITHUB_HOSTS });
+  }
+  if (context.previewUrl) {
+    blocks.push({
+      type: "section",
+      text: { type: "mrkdwn", text: previewLinkText(context.previewUrl) },
+    });
   }
   blocks.push(linkCtaBlock(links));
 

@@ -22,6 +22,7 @@ import type { CorrelationContext, Logger } from "./logger";
 import type { BackgroundTasks } from "./platform-ports";
 import { createScheduler } from "./scheduler/factory";
 import { createSandboxOrphanSweep } from "./sandbox/sandbox-orphan-sweep";
+import { createPreviewAnnouncer } from "./session/preview-announcer";
 import {
   ABANDONED_DRAFT_SWEEP_CRON,
   AbandonedDraftSweep,
@@ -91,6 +92,14 @@ export const SCHEDULED_JOBS: readonly ScheduledJob[] = [
         nowMs,
         env.SANDBOX_ORPHAN_SWEEP_ENFORCE === "true"
       );
+    },
+  },
+  {
+    name: "preview_announcement_sweep",
+    cron: IDLE_SESSION_SWEEP_CRON,
+    async run({ env, db, log }, nowMs) {
+      if (!env.SLACK_BOT) return;
+      await createPreviewAnnouncer({ env, db, log }).sweep(nowMs);
     },
   },
   {

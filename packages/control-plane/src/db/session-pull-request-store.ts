@@ -36,6 +36,13 @@ export interface SessionPullRequestRecord {
   updatedAt: number;
 }
 
+export interface OpenPullRequestHead {
+  prNumber: number;
+  repoOwner: string;
+  repoName: string;
+  headSha: string;
+}
+
 export interface UpsertResult {
   /**
    * False when the monotonic guard rejected a stale write (the stored
@@ -221,6 +228,23 @@ export class SessionPullRequestStore {
       .first();
 
     return legacyRow ? decodeSessionPullRequest(legacyRow) : null;
+  }
+
+  async listOpenWithHeadForSession(sessionId: string): Promise<OpenPullRequestHead[]> {
+    const result = await this.db
+      .prepare(
+        `SELECT pr_number, repo_owner, repo_name, head_sha FROM session_pull_requests
+         WHERE session_id = ? AND lifecycle_state = 'open' AND head_sha IS NOT NULL
+         ORDER BY pr_number ASC`
+      )
+      .bind(sessionId)
+      .all<{ pr_number: number; repo_owner: string; repo_name: string; head_sha: string }>();
+    return (result.results ?? []).map((row) => ({
+      prNumber: row.pr_number,
+      repoOwner: row.repo_owner,
+      repoName: row.repo_name,
+      headSha: row.head_sha,
+    }));
   }
 
   /**

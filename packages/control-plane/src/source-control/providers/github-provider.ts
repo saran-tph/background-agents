@@ -298,6 +298,27 @@ function toPullRequestSnapshot(
   };
 }
 
+const PREVIEW_PAGE_SIZE = 100;
+
+export interface IssueCommentEntry {
+  authorLogin: string;
+  authorType: string | null;
+  createdAt: string | null;
+  body: string;
+}
+
+export interface CheckRunEntry {
+  name: string;
+  appSlug: string | null;
+  detailsUrl: string | null;
+}
+
+export interface CommitRefConfig {
+  owner: string;
+  name: string;
+  sha: string;
+}
+
 export class GitHubSourceControlProvider implements SourceControlProvider {
   readonly name = "github";
 
@@ -673,6 +694,53 @@ export class GitHubSourceControlProvider implements SourceControlProvider {
       "list pull request comments"
     );
     return comments.map((comment) => comment.body ?? "");
+  }
+
+  async listIssueComments(
+    config: GetPullRequestConfig,
+    scope: CredentialScope
+  ): Promise<IssueCommentEntry[]> {
+    const comments = await this.appJsonRequired(
+      `/repos/${config.owner}/${config.name}/issues/${config.number}/comments?per_page=${PREVIEW_PAGE_SIZE}&page=1`,
+      scope,
+      z.array(
+        z.object({
+          body: z.string().nullish(),
+          created_at: z.string().nullish(),
+          user: z.object({ login: z.string(), type: z.string().nullish() }).nullish(),
+        })
+      ),
+      "list pull request comments"
+    );
+    return comments.map((comment) => ({
+      authorLogin: comment.user?.login ?? "",
+      authorType: comment.user?.type ?? null,
+      createdAt: comment.created_at ?? null,
+      body: comment.body ?? "",
+    }));
+  }
+
+  async listCheckRuns(config: CommitRefConfig, scope: CredentialScope): Promise<CheckRunEntry[]> {
+    const data = await this.appJsonRequired(
+      `/repos/${config.owner}/${config.name}/commits/${config.sha}/check-runs?per_page=${PREVIEW_PAGE_SIZE}`,
+      scope,
+      z.object({
+        check_runs: z.array(
+          z.object({
+            name: z.string(),
+            details_url: z.string().nullish(),
+            html_url: z.string().nullish(),
+            app: z.object({ slug: z.string().nullish() }).nullish(),
+          })
+        ),
+      }),
+      "list check runs"
+    );
+    return data.check_runs.map((run) => ({
+      name: run.name,
+      appSlug: run.app?.slug ?? null,
+      detailsUrl: run.details_url ?? run.html_url ?? null,
+    }));
   }
 
   async commentOnPullRequest(

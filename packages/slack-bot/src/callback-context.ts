@@ -14,6 +14,13 @@ const optionalPullRequestState = z
   .optional()
   .transform((value) => (value === "open" || value === "unknown" ? value : undefined));
 
+const optionalPreviewUrl = z
+  .unknown()
+  .optional()
+  .transform((value) =>
+    typeof value === "string" && value.length > 0 && value.length <= 300 ? value : undefined
+  );
+
 export const slackCallbackContextSchema = z.looseObject({
   source: z.literal("slack"),
   channel: z.string(),
@@ -25,4 +32,5 @@ export const slackCallbackContextSchema = z.looseObject({
   automationId: z.string().optional(),
   statusReactions: optionalStatusReactions,
   pullRequestState: optionalPullRequestState,
+  previewUrl: optionalPreviewUrl,
 });

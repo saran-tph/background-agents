@@ -126,6 +126,7 @@ describe("SCHEDULED_JOBS", () => {
     expect(findScheduledJobs(IDLE_SESSION_SWEEP_CRON).map((job) => job.name)).toEqual([
       "idle_session_sweep",
       "sandbox_orphan_sweep",
+      "preview_announcement_sweep",
     ]);
     expect(findScheduledJobs("0 0 * * *")).toEqual([]);
   });

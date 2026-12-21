@@ -573,6 +573,49 @@ describe("POST /callbacks/activity", () => {
   });
 });
 
+describe("POST /callbacks/preview", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  function previewData(overrides: Record<string, unknown> = {}) {
+    return {
+      kind: "slack.preview_ready",
+      sessionId: "session-1",
+      prNumber: 12,
+      previewUrl: "https://pr-12.d1abc123.amplifyapp.com",
+      timestamp: Date.now(),
+      context: { channel: "C123", threadTs: "111.222" },
+      ...overrides,
+    };
+  }
+
+  it("posts the preview as a text link in the session thread", async () => {
+    const fetch = okFetchMock();
+    const payload = await signPayload(previewData());
+    const { response } = await postCallback("/callbacks/preview", payload);
+    expect(response.status).toBe(200);
+    expect(slackCall(fetch, "chat.postMessage")?.body).toMatchObject({
+      channel: "C123",
+      thread_ts: "111.222",
+      text: "Preview: <https://pr-12.d1abc123.amplifyapp.com/|https://pr-12.d1abc123.amplifyapp.com>",
+    });
+  });
+
+  it("rejects a payload whose signature does not verify", async () => {
+    const fetch = okFetchMock();
+    const payload = await signPayload(previewData(), "wrong-secret");
+    const { response } = await postCallback("/callbacks/preview", payload);
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    expect(slackCall(fetch, "chat.postMessage")).toBeUndefined();
+  });
+
+  it("returns 503 when Slack refuses the post so the control plane retries", async () => {
+    okFetchMock().mockResolvedValueOnce(Response.json({ ok: false, error: "ratelimited" }));
+    const payload = await signPayload(previewData());
+    const { response } = await postCallback("/callbacks/preview", payload);
+    expect(response.status).toBe(503);
+  });
+});
+
 describe("POST /callbacks/thread_closed", () => {
   beforeEach(() => vi.mocked(setAgentSessionStatusBestEffort).mockResolvedValue(undefined));
   afterEach(() => vi.restoreAllMocks());

@@ -40,6 +40,10 @@ export function linkCtaBlock(links: readonly SlackLinkCta[]): SlackLinkCtaSectio
   };
 }
 
+export function previewLinkText(url: string): string {
+  return `Preview: ${slackLink(url, url)}`;
+}
+
 export function sessionPageUrl(webAppUrl: string, sessionId: string): string {
   return `${webAppUrl.replace(/\/+$/, "")}/session/${encodeURIComponent(sessionId)}`;
 }

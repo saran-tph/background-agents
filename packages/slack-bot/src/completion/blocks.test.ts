@@ -67,6 +67,32 @@ describe("buildCompletionBlocks", () => {
     expect(ctaText(blocks)).toBe("<https://app.openinspect.dev/session/session-123|View session>");
   });
 
+  it("shows the PR preview as a Preview text link above the View session link", () => {
+    const previewUrl = "https://pr-12.d1abc123.amplifyapp.com/?a=1&b=2";
+    const blocks = buildCompletionBlocks(
+      "session-123",
+      BASE_RESPONSE,
+      { ...BASE_CONTEXT, previewUrl },
+      "https://app.openinspect.dev"
+    );
+    expect(ctaText(blocks)).toBe(
+      [
+        "Preview: <https://pr-12.d1abc123.amplifyapp.com/?a=1&amp;b=2|https://pr-12.d1abc123.amplifyapp.com/?a=1&amp;b=2>",
+        "<https://app.openinspect.dev/session/session-123|View session>",
+      ].join("\n")
+    );
+  });
+
+  it("leaves the completion message unchanged when there is no preview", () => {
+    const blocks = buildCompletionBlocks(
+      "session-123",
+      BASE_RESPONSE,
+      BASE_CONTEXT,
+      "https://app.openinspect.dev"
+    );
+    expect(ctaText(blocks)).not.toContain("Preview:");
+  });
+
   it("adds Create PR button for manual PR branch artifacts", () => {
     const response: AgentResponse = {
       ...BASE_RESPONSE,

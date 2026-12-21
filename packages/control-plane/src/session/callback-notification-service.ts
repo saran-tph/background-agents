@@ -25,6 +25,7 @@ import type { SessionRow } from "./types";
 import type { MessageRepository } from "./message-repository";
 import type { FetchClient } from "../platform-ports";
 import type { AutomationRunCompletion } from "../scheduler/contracts";
+import type { PreviewAnnouncer } from "./preview-announcer";
 
 /**
  * Narrow repository interface — only the methods CallbackNotificationService needs.
@@ -70,6 +71,7 @@ export interface CallbackServiceDeps {
   completeAutomationRun?: AutomationRunCompletionHandler;
   completeGitHubReviewStatus?: GitHubReviewStatusHandler;
   openPullRequestCount?: (sessionId: string) => Promise<number>;
+  previewLinks?: Pick<PreviewAnnouncer, "previewForCompletion">;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -143,6 +145,7 @@ export class CallbackNotificationService {
   private readonly completeAutomationRun: AutomationRunCompletionHandler | undefined;
   private readonly completeGitHubReviewStatus: GitHubReviewStatusHandler | undefined;
   private readonly openPullRequestCount: ((sessionId: string) => Promise<number>) | undefined;
+  private readonly previewLinks: Pick<PreviewAnnouncer, "previewForCompletion"> | undefined;
   private _lastToolCallCallbackTs = 0;
   /**
    * When Slack's activity indicator was last (re)asserted for this session, by
@@ -164,6 +167,7 @@ export class CallbackNotificationService {
     this.completeAutomationRun = deps.completeAutomationRun;
     this.completeGitHubReviewStatus = deps.completeGitHubReviewStatus;
     this.openPullRequestCount = deps.openPullRequestCount;
+    this.previewLinks = deps.previewLinks;
     this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
@@ -175,9 +179,22 @@ export class CallbackNotificationService {
     }
   }
 
-  /**
-   * Generate HMAC signature for callback payload.
-   */
+  private async readPreviewUrl(
+    sessionId: string,
+    thread: { channel: string; threadTs: string }
+  ): Promise<string | undefined> {
+    if (!this.previewLinks) return undefined;
+    try {
+      return await this.previewLinks.previewForCompletion(sessionId, thread);
+    } catch (error) {
+      this.log.warn("callback.preview_lookup", {
+        session_id: sessionId,
+        error: error instanceof Error ? error : new Error(String(error)),
+      });
+      return undefined;
+    }
+  }
+
   private async readPullRequestState(
     sessionId: string,
     count: (sessionId: string) => Promise<number>
@@ -193,6 +210,9 @@ export class CallbackNotificationService {
     }
   }
 
+  /**
+   * Generate HMAC signature for callback payload.
+   */
   private async signPayload(data: object, secret: string): Promise<string> {
     return computeHmacHex(JSON.stringify(data), secret);
   }
@@ -417,9 +437,17 @@ export class CallbackNotificationService {
         source === "slack" && this.openPullRequestCount && isRecord(rawContext)
           ? await this.readPullRequestState(sessionId, this.openPullRequestCount)
           : undefined;
+      const previewUrl =
+        source === "slack" && hasSlackThreadCoordinates(rawContext)
+          ? await this.readPreviewUrl(sessionId, rawContext)
+          : undefined;
       const context =
-        pullRequestState !== undefined && isRecord(rawContext)
-          ? { ...rawContext, pullRequestState }
+        (pullRequestState !== undefined || previewUrl !== undefined) && isRecord(rawContext)
+          ? {
+              ...rawContext,
+              ...(pullRequestState !== undefined ? { pullRequestState } : {}),
+              ...(previewUrl !== undefined ? { previewUrl } : {}),
+            }
           : rawContext;
       const callbackData = {
         sessionId,

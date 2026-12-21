@@ -2,7 +2,7 @@
  * Callback handlers for control-plane notifications.
  */
 
-import { postEphemeral, postMessage } from "@open-inspect/shared/slack";
+import { postEphemeral, postMessage, previewLinkText } from "@open-inspect/shared/slack";
 import { TOKEN_VALIDITY_MS, verifyCallbackFromControlPlane } from "@open-inspect/shared/auth";
 import { SLACK_ACTIVITY_REFRESH_KIND } from "@open-inspect/shared/types/session-api";
 import { Hono, type Context } from "hono";
@@ -81,6 +81,16 @@ const activityCallbackSchema = z.looseObject({
 const threadClosedCallbackSchema = z.looseObject({
   kind: z.literal("slack.thread_closed"),
   sessionId: z.string().min(1),
+  timestamp: z.number().int().nonnegative(),
+  signature: z.string().min(1),
+  context: z.object({ channel: z.string().min(1), threadTs: z.string().min(1) }),
+});
+
+const previewReadyCallbackSchema = z.looseObject({
+  kind: z.literal("slack.preview_ready"),
+  sessionId: z.string().min(1),
+  prNumber: z.number().int().positive(),
+  previewUrl: z.string().min(1).max(300),
   timestamp: z.number().int().nonnegative(),
   signature: z.string().min(1),
   context: z.object({ channel: z.string().min(1), threadTs: z.string().min(1) }),
@@ -302,6 +312,59 @@ callbacksRouter.post("/thread_closed", async (c) => {
   return c.json({ ok: true });
 });
 
+callbacksRouter.post("/preview", async (c) => {
+  const startTime = Date.now();
+  const traceId = c.req.header("x-trace-id") || crypto.randomUUID();
+  let payload: unknown;
+  try {
+    payload = await c.req.json();
+  } catch {
+    return rejectInvalidPayload(c, "/callbacks/preview", traceId, startTime);
+  }
+  const parsed = previewReadyCallbackSchema.safeParse(payload);
+  if (!parsed.success || !isSignedCallbackPayload(payload)) {
+    return rejectInvalidPayload(c, "/callbacks/preview", traceId, startTime);
+  }
+  const rejection = await rejectInvalidCallback(c, payload, {
+    path: "/callbacks/preview",
+    traceId,
+    startTime,
+  });
+  if (rejection) return rejection;
+  const valid = parsed.data;
+  if (Math.abs(startTime - valid.timestamp) > TOKEN_VALIDITY_MS) {
+    return c.json({ error: "unauthorized" }, 401);
+  }
+  const { channel, threadTs } = valid.context;
+  if (await isThreadSessionClosed(c.env, channel, threadTs, valid.sessionId)) {
+    return c.json({ ok: true, skipped: "thread_closed" });
+  }
+  const result = await postMessage(
+    c.env.SLACK_BOT_TOKEN,
+    channel,
+    previewLinkText(valid.previewUrl),
+    {
+      thread_ts: threadTs,
+    }
+  );
+  if (!result.ok) {
+    log.warn("slack.preview.post", {
+      trace_id: traceId,
+      session_id: valid.sessionId,
+      pr_number: valid.prNumber,
+      slack_error: result.error,
+    });
+    return c.json({ error: "preview delivery failed" }, 503);
+  }
+  log.info("slack.preview.post", {
+    trace_id: traceId,
+    session_id: valid.sessionId,
+    pr_number: valid.prNumber,
+    outcome: "success",
+  });
+  return c.json({ ok: true });
+});
+
 /**
  * Callback endpoint for session completion notifications.
  */
@@ -344,6 +407,7 @@ callbacksRouter.post("/complete", async (c) => {
         reasoningEffort: valid.context.reasoningEffort,
         statusReactions: valid.context.statusReactions,
         pullRequestState: valid.context.pullRequestState,
+        previewUrl: valid.context.previewUrl,
       },
       traceId,
     }),

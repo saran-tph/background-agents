@@ -116,6 +116,7 @@ import { refreshSessionPullRequests } from "./pull-request-refresh";
 import { ScmCredentialsService } from "./scm-credentials-service";
 import { ParticipantService } from "./participant-service";
 import { resolveCurrentGitHubAccessToken } from "./identity";
+import { createPreviewAnnouncer } from "./preview-announcer";
 import { CallbackNotificationService } from "./callback-notification-service";
 import { completeGitHubReviewStatus } from "./github-review-status";
 import { UserEnvResolver } from "./user-env-resolver";
@@ -455,6 +456,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
       );
       return summary ? summary.open + summary.draft : 0;
     },
+    previewLinks: createPreviewAnnouncer({ env, db, log }),
   });
 
   const statusService = new SessionStatusService(
