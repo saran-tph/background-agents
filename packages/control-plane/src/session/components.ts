@@ -964,6 +964,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
                     ? metadata.repoName
                     : (session.repo_name ?? ""),
                 number: metadata.number,
+                openedAt: artifact.created_at,
               },
             ];
           }),

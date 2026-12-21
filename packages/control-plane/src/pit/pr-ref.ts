@@ -90,6 +90,10 @@ const WHOLE_MESSAGE_REFUSALS = new Set([
   "wrote",
   "said",
   "says",
+  "skip",
+  "skipped",
+  "skipping",
+  "leave",
 ]);
 const CONDITION_PAIRS = [
   ["as", "long", "as"],
@@ -158,6 +162,7 @@ const GREETING_CLAUSE_WORDS = new Set([
   "yes",
   "yep",
 ]);
+const OPEN_VERBS = new Set(["open", "create", "raise", "make"]);
 const LEAD_IN_PAIRS = new Set([
   "go ahead",
   "ahead and",
@@ -185,9 +190,25 @@ export function parsePrRef(raw: string): PrRef | null {
   return null;
 }
 
-function foldText(text: string): string {
+function decodeEntities(text: string): string {
   return text
-    .replace(/[\u2018\u2019\u00b4\u2032]/g, "'")
+    .replace(
+      /&#(?:x([0-9a-f]+)|(\d+));/gi,
+      (_match: string, hex: string | undefined, dec: string | undefined) => {
+        const code = hex === undefined ? Number(dec) : Number.parseInt(hex, 16);
+        return code <= 0x10ffff ? String.fromCodePoint(code) : "";
+      }
+    )
+    .replace(/&apos;/gi, "'")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&amp;/gi, "&");
+}
+
+function foldText(text: string): string {
+  return decodeEntities(text)
+    .replace(/[\u2018\u2019\u00b4\u2032\u02bc\u02b9]/g, "'")
     .replace(/[\u201c\u201d\u2033]/g, '"')
     .replace(/\u2026/g, "...");
 }
@@ -427,6 +448,13 @@ function refAfter(words: string[], verbIndex: number, pronounsAllowed: boolean):
   return false;
 }
 
+function opensPullRequest(words: string[], index: number): boolean {
+  const start = words.findIndex((word) => !LEAD_INS.has(word) && !word.startsWith("@"));
+  if (start < 0 || start >= index || !OPEN_VERBS.has(words[start] ?? "")) return false;
+  if (!["and", "then"].includes(words[index - 1] ?? "")) return false;
+  return words.slice(start, index).some((word) => word === "pr" || word === "pull");
+}
+
 function imperativeAt(words: string[], index: number): boolean {
   if (index === 0) return true;
   if (LEAD_INS.has(words[index - 1] ?? "")) return true;
@@ -467,7 +495,12 @@ function authorisedBy(
   if (numbersIn(head).length > 1) return false;
   const clauses = clausesOf(stripCode(head));
   const flat = clauses.flatMap((clause) => clause.words);
-  if (flat.some((word) => WHOLE_MESSAGE_REFUSALS.has(word))) return false;
+  const slots = new Set<number>();
+  flat.forEach((word, index) => {
+    if (index > 0 && SLOT_WORDS.has(flat[index - 1] ?? "")) slots.add(index);
+  });
+  if (flat.some((word, index) => !slots.has(index) && saysNotWord(word))) return false;
+  if (negatesByPhrase(flat)) return false;
   if (
     CONDITION_PAIRS.some((pair) =>
       flat.some((_, index) => pair.every((word, offset) => flat[index + offset] === word))
@@ -504,7 +537,8 @@ function authorisedBy(
       if (!verbs.includes(clause.words[index] ?? "")) continue;
       occurrences++;
       if (question) return false;
-      const inLead = clauseIndex === lead || !verbs.includes("merge");
+      const compound = verbs.includes("merge") && opensPullRequest(clause.words, index);
+      const inLead = clauseIndex === lead || compound || !verbs.includes("merge");
       if (
         inLead &&
         imperativeAt(clause.words, index) &&
@@ -539,6 +573,174 @@ export function namesPullRequest(text: string, ref: PrRef, session?: SessionRepo
       sameRepo({ owner: qualified[1] ?? "", repo: qualified[2] ?? "" }, session)
     );
   });
+}
+
+const REFUSAL_WORDS = new Set([
+  ...WHOLE_MESSAGE_REFUSALS,
+  "n't",
+  "nt",
+  "nope",
+  "nah",
+  "nay",
+  "negative",
+  "unless",
+  "without",
+  "except",
+  "instead",
+  "do-not",
+  "not",
+  "no",
+  "never",
+  "don't",
+  "dont",
+  "cancel",
+  "stop",
+  "hold",
+  "wait",
+  "skip",
+  "should",
+  "could",
+  "would",
+  "maybe",
+  "whether",
+  "if",
+]);
+const NEGATED_CONTRACTION =
+  /^(?:do|does|did|is|are|was|were|can|could|should|would|wo|ha|has|had|must|need|ca|sha)n'?t$/;
+const LEET: Record<string, string> = { "0": "o", "1": "i", "3": "e", "4": "a", "5": "s", "7": "t" };
+const URL_START = /^https?:\/\//i;
+const RECOGNISED_TARGET = /^(?:@[a-z0-9]+|#[a-z0-9]+|!(?:here|channel|everyone))$/i;
+const MARK = "\u0001";
+
+function unleet(piece: string): string {
+  return piece.replace(/[013457]/g, (digit) => LEET[digit] ?? digit);
+}
+
+const HOST_TOKEN = /:\/\/|\.[a-z]{2,}(?:[/:?#]|$)/i;
+const PLAIN_SEPARATORS = /[-_\u2013\u2014/.]+/;
+const MARKUP_SEPARATORS = /[^a-z0-9']+/i;
+const AUX_BEFORE_NT = new Set([
+  "do",
+  "does",
+  "did",
+  "can",
+  "could",
+  "would",
+  "should",
+  "won",
+  "isn",
+  "aren",
+  "wasn",
+  "weren",
+  "hasn",
+  "haven",
+  "needn",
+  "mustn",
+  "ca",
+  "wo",
+]);
+const NT_PIECE = /^n'?t$/;
+const IGNORE_OBJECTS = new Set(["it", "this", "that", "pr"]);
+
+function negatesByPhrase(words: string[]): boolean {
+  const pieces = words.flatMap((word) =>
+    URL_START.test(word) || HOST_TOKEN.test(word)
+      ? []
+      : word.split(PLAIN_SEPARATORS).filter((piece) => piece !== "")
+  );
+  const pairNegated = pieces.some(
+    (piece, index) =>
+      AUX_BEFORE_NT.has(piece.toLowerCase()) && NT_PIECE.test(pieces[index + 1] ?? "")
+  );
+  const phraseNegated = words.some((word, index) => {
+    const next = words[index + 1] ?? "";
+    return (word === "pass" && next === "on") || (word === "ignore" && IGNORE_OBJECTS.has(next));
+  });
+  return pairNegated || phraseNegated;
+}
+
+const SLOT_WORDS = new Set(["into", "to", "onto", "against", "base", "branch", "from"]);
+
+function joinLetterRuns(pieces: string[]): string[] {
+  const joined: string[] = [];
+  let run: string[] = [];
+  const flush = (): void => {
+    if (run.length >= 2) joined.push(run.join(""));
+    run = [];
+  };
+  for (const piece of pieces) {
+    if (piece.length === 1) run.push(piece);
+    else flush();
+  }
+  flush();
+  return joined;
+}
+
+export function saysNotWord(
+  word: string,
+  words: ReadonlySet<string> = WHOLE_MESSAGE_REFUSALS,
+  separators: RegExp = PLAIN_SEPARATORS
+): boolean {
+  if (URL_START.test(word) || HOST_TOKEN.test(word)) return false;
+  const pieces = word.split(separators).filter((piece) => piece !== "");
+  return [...pieces, ...joinLetterRuns(pieces)].some((piece) => {
+    const lower = piece.toLowerCase();
+    return words.has(lower) || words.has(unleet(lower)) || NEGATED_CONTRACTION.test(lower);
+  });
+}
+
+function markupSaysNot(check: string): boolean {
+  const tokens = check.split(/\s+/);
+  return tokens.some((token, index) => {
+    const touched = [tokens[index - 1], token, tokens[index + 1]].some(
+      (candidate) => candidate !== undefined && candidate.includes(MARK)
+    );
+    if (!touched) return false;
+    const word = decodeEntities(token.split(MARK).join(""));
+    return word.includes("?") || saysNotWord(word, REFUSAL_WORDS, MARKUP_SEPARATORS);
+  });
+}
+
+export function normalizeSlackMarkup(text: string): string | null {
+  let intent = "";
+  let check = "";
+  let cursor = 0;
+  for (;;) {
+    const open = text.indexOf("<", cursor);
+    if (open < 0) break;
+    const close = text.indexOf(">", open + 1);
+    if (close < 0) break;
+    const before = text.slice(cursor, open);
+    intent += before;
+    check += before;
+    const inner = text.slice(open + 1, close);
+    cursor = close + 1;
+    const bar = inner.indexOf("|");
+    const target = bar < 0 ? inner : inner.slice(0, bar);
+    const label = bar < 0 ? null : inner.slice(bar + 1);
+    if (URL_START.test(target)) {
+      intent += ` ${target} `;
+      check += label === null ? MARK : `${MARK}${label}${MARK}`;
+    } else if (RECOGNISED_TARGET.test(target)) {
+      intent += " ";
+      check += label === null ? MARK : `${MARK}${label}${MARK}`;
+    } else {
+      intent += ` ${inner} `;
+      check += `${MARK}${inner}${MARK}`;
+    }
+  }
+  const rest = text.slice(cursor);
+  intent += rest;
+  check += rest;
+  return markupSaysNot(check) ? null : intent;
+}
+
+export function opensAndMerges(text: string): boolean {
+  const unwrapped = unwrapLeadingSpan(foldText(text));
+  if (unwrapped === null) return false;
+  return clausesOf(stripCode(intentHead(unwrapped))).some((clause) =>
+    clause.words.some((word, index) => word === "merge" && opensPullRequest(clause.words, index))
+  );
 }
 
 export function pullRequestUrlsInText(text: string): PullRequestUrlMention[] {

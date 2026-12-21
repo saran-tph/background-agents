@@ -395,10 +395,23 @@ describe("merge-pull-request roles", () => {
   });
   it("lets a member merge an unflagged base", async () => {
     const h = harness({
-      turn: turn("slack:UMEMBER", "merge #7 into develop"),
+      turn: turn("slack:UMEMBER", "merge #7 into release-1.0"),
       pre: { baseBranch: "release-1.0" },
     });
     expect(await h.service.mergePullRequest({ pr: "7" })).toMatchObject({ kind: "ok" });
+  });
+  it("refuses a member's unflagged merge that names a base other than the PR's", async () => {
+    const h = harness({
+      turn: turn("slack:UMEMBER", "merge #7 into develop"),
+      pre: { baseBranch: "release-1.0" },
+    });
+    expect(await h.service.mergePullRequest({ pr: "7" })).toEqual({
+      kind: "error",
+      status: 403,
+      error:
+        'Your message names develop but the PR targets release-1.0; say "merge PR 7 into release-1.0"',
+    });
+    expect(h.provider.mergePullRequest).not.toHaveBeenCalled();
   });
   it("refuses a missing author (fail closed) on a flagged base", async () => {
     const h = harness({ turn: turn("", "merge #7 into develop"), pre: { baseBranch: "develop" } });

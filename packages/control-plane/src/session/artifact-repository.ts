@@ -1,3 +1,4 @@
+import { parsePullRequestArtifactMetadata } from "./pull-request-snapshot";
 import type { ArtifactType } from "@open-inspect/shared/types/artifacts";
 import type { SqlStorage } from "./sql-storage";
 import { artifactRowSchema, SessionStorageIntegrityError, type ArtifactRow } from "./types";
@@ -33,6 +34,24 @@ export class ArtifactRepository {
       data.metadata,
       data.createdAt,
       data.createdAt
+    );
+  }
+
+  findPullRequestArtifact(metadata: Record<string, unknown>): ArtifactRow | null {
+    const number = metadata.number;
+    const owner = typeof metadata.repoOwner === "string" ? metadata.repoOwner.toLowerCase() : null;
+    const repo = typeof metadata.repoName === "string" ? metadata.repoName.toLowerCase() : null;
+    if (typeof number !== "number" || owner === null || repo === null) return null;
+    return (
+      this.listArtifacts().find((artifact) => {
+        if (artifact.type !== "pr") return false;
+        const existing = parsePullRequestArtifactMetadata(artifact.metadata);
+        return (
+          existing.number === number &&
+          String(existing.repoOwner ?? "").toLowerCase() === owner &&
+          String(existing.repoName ?? "").toLowerCase() === repo
+        );
+      }) ?? null
     );
   }
 

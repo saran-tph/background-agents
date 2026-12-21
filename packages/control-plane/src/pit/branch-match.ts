@@ -22,6 +22,9 @@ export function branchMatchesPatterns(branch: string, patterns: readonly string[
 
 const TARGET_PREPOSITIONS = new Set(["into", "to", "on", "onto"]);
 const NOT_A_BRANCH = new Set([
+  "merge",
+  "merges",
+  "merging",
   "the",
   "this",
   "that",
@@ -85,6 +88,21 @@ export function branchTargetsAfter(text: string): string[] {
     }
   }
   return targets;
+}
+
+const MERGE_TAIL =
+  /,?\s(?:and|then)\s+merge\s+(?:it|pr\s+#?\d+|#?\d+)(?:\s+(?:please|pls|plz|now|thanks|thank you|asap|ty))*[\s.!]*$/i;
+
+export function withoutMergeTail(text: string): string {
+  return text.replace(MERGE_TAIL, "");
+}
+
+export function mergeSentence(text: string): string {
+  return (
+    text
+      .split(/[.!?;]+(?=\s|$)|\n+/)
+      .find((part) => /(?:^|\s)merge(?=\s|$|[.,!?;:])/i.test(part)) ?? text
+  );
 }
 
 export function targetNamedAfter(text: string): string | null {

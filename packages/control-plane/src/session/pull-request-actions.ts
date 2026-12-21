@@ -4,6 +4,8 @@ import {
   branchTargetsAfter,
   namesBranch,
   onlyFillerAfterBase,
+  mergeSentence,
+  withoutMergeTail,
 } from "../pit/branch-match";
 import type { PitPolicy } from "../pit/policy";
 import {
@@ -12,6 +14,8 @@ import {
   PIT_INTENT_MAX_CHARS,
   asksFor,
   namesPullRequest,
+  normalizeSlackMarkup,
+  opensAndMerges,
   parsePrRef,
   prNumbersNamed,
   pullRequestUrlsInText,
@@ -30,12 +34,14 @@ import type { PullRequestMergeMethod } from "../source-control/types";
 import type { RepoIdentity } from "./repository-target";
 
 export const PIT_COMMENT_MAX_CHARS = 8000;
+export const PULL_REQUEST_OPEN_WINDOW_MS = 60 * 60 * 1000;
 const NO_ACTIVE_REQUEST =
   "no active request: this action needs a user message that is being acted on";
 const NOT_A_PERSON = "This action needs a request from a person, not an automation.";
 const UNREADABLE = "could not read your own request";
 const TOO_LONG = "message too long for an action";
 const MERGE_DISABLED = "Merging is not enabled yet";
+const SAYS_NOT_IN_MARKUP = "A link or mention in your message says not to; say it again plainly";
 
 export interface PinnedTurn {
   id: string;
@@ -66,7 +72,8 @@ export interface PullRequestActionDeps {
   getSessionRepositories: () => RepoIdentity[];
   turn: PinnedTurn | null;
   requesterLabel: string | null;
-  openedByThisSession: () => Array<RepoIdentity & { number: number }>;
+  openedByThisSession: () => Array<RepoIdentity & { number: number; openedAt?: number }>;
+  now?: () => number;
   pitPolicy: PitPolicy | null;
   outboundSecrets: readonly string[];
   owners: readonly string[];
@@ -100,6 +107,26 @@ function intentOf(turn: PinnedTurn): string | null {
   if (turn.intentText !== null && turn.intentText.trim() !== "") return turn.intentText;
   if (turn.source === "web") return turn.content;
   return null;
+}
+
+function earliestOpened<T extends RepoIdentity & { number: number; openedAt?: number }>(
+  opened: T[]
+): T[] {
+  const byPr = new Map<string, T>();
+  for (const item of opened) {
+    const key = `${item.repoOwner.toLowerCase()}/${item.repoName.toLowerCase()}#${item.number}`;
+    const prior = byPr.get(key);
+    if (prior === undefined) byPr.set(key, item);
+    else if (prior.openedAt === undefined) continue;
+    else if (item.openedAt === undefined || item.openedAt < prior.openedAt) byPr.set(key, item);
+  }
+  return [...byPr.values()];
+}
+
+function listedPrs(numbers: number[]): string {
+  const labels = numbers.map((number) => `#${number}`);
+  const last = labels.pop() ?? "";
+  return labels.length === 0 ? last : `${labels.join(", ")} and ${last}`;
 }
 
 export class PullRequestActionService {
@@ -279,7 +306,12 @@ export class PullRequestActionService {
     if (turn === null)
       return this.refuse("pit.pr_merge_refused", 403, `Merge refused: ${NO_ACTIVE_REQUEST}`, base);
     if (!isHumanTurn(turn)) return this.refuse("pit.pr_merge_refused", 403, NOT_A_PERSON, base);
-    const intent = intentOf(turn);
+    const raw = intentOf(turn);
+    if (raw !== null && raw.length > PIT_INTENT_MAX_CHARS)
+      return this.refuse("pit.pr_merge_refused", 403, `Merge refused: ${TOO_LONG}`, base);
+    const intent = raw === null ? null : normalizeSlackMarkup(raw);
+    if (raw !== null && intent === null)
+      return this.refuse("pit.pr_merge_refused", 403, `Merge refused: ${SAYS_NOT_IN_MARKUP}`, base);
     if (intent === null)
       return this.refuse("pit.pr_merge_refused", 403, `Merge refused: ${UNREADABLE}`, base);
     if (intent.length > PIT_INTENT_MAX_CHARS)
@@ -301,29 +333,12 @@ export class PullRequestActionService {
       return this.refuse(
         "pit.pr_merge_refused",
         403,
-        "Merge refused: your latest message must ask to merge",
+        'Merge refused: your latest message must ask to merge; say "merge PR <number>" or "create PR to <base> and merge it"',
         audit
       );
     }
-    const named = prNumbersNamed(intent);
-    const opened = this.deps
-      .openedByThisSession()
-      .some(
-        (candidate) =>
-          candidate.number === ref.number &&
-          sameText(candidate.repoOwner, repo.repo.repoOwner) &&
-          sameText(candidate.repoName, repo.repo.repoName)
-      );
-    const targetsThisPr =
-      named.length === 0 ? opened : named.length === 1 && named[0] === ref.number;
-    if (!targetsThisPr) {
-      return this.refuse(
-        "pit.pr_merge_refused",
-        403,
-        "Merge refused: your message does not name this PR, and this session did not open it for a pronoun",
-        audit
-      );
-    }
+    const mismatch = this.prNamingRefusal(intent, ref.number, repo.repo);
+    if (mismatch !== null) return this.refuse("pit.pr_merge_refused", 403, mismatch, audit);
 
     const slug = `${repo.repo.repoOwner}/${repo.repo.repoName}`;
     const repoPolicy = this.deps.pitPolicy?.repos[slug.toLowerCase()];
@@ -377,38 +392,42 @@ export class PullRequestActionService {
         audit
       );
     }
+    const sentence = mergeSentence(intent);
+    const compound = opensAndMerges(intent);
+    const scoped = compound ? withoutMergeTail(sentence) : intent;
+    const targets = branchTargetsAfter(compound ? scoped : sentence);
+    const wrongBase = targets.find((target) => !sameText(target, pre.baseBranch));
+    const nextStep = `; say "merge PR ${ref.number} into ${pre.baseBranch}"`;
     if (flagged) {
-      const targets = branchTargetsAfter(intent);
       if (targets.length > 1) {
         return this.refuse(
           "pit.pr_merge_refused",
           403,
-          `Your message names more than one base (${targets.join(", ")}); name one base to merge into`,
+          `Merge refused: your message names more than one base (${targets.join(", ")}); say "merge PR ${ref.number} into ${pre.baseBranch}"`,
           audit
         );
       }
-      const named = targets[0];
-      if (named !== undefined && !sameText(named, pre.baseBranch)) {
+      if (wrongBase !== undefined) {
         return this.refuse(
           "pit.pr_merge_refused",
           403,
-          `Your message names ${named} but the PR targets ${pre.baseBranch}`,
+          `Your message names ${wrongBase} but the PR targets ${pre.baseBranch}`,
           audit
         );
       }
-      if (!onlyFillerAfterBase(intent, pre.baseBranch)) {
+      if (!onlyFillerAfterBase(scoped, pre.baseBranch)) {
         return this.refuse(
           "pit.pr_merge_refused",
           403,
-          `Your message must name ${pre.baseBranch} and then nothing but a closing word such as please; move other text to another message`,
+          `Merge refused: other words follow ${pre.baseBranch} in the merge sentence; say "merge PR ${ref.number} into ${pre.baseBranch}" on its own`,
           audit
         );
       }
-      if (!namesBranch(intent, pre.baseBranch)) {
+      if (!namesBranch(sentence, pre.baseBranch)) {
         return this.refuse(
           "pit.pr_merge_refused",
           403,
-          `Your message must name the base to merge into, for example "merge ${ref.number} into ${pre.baseBranch}"`,
+          `Merge refused: a flagged base must be named in the same sentence as the merge; say "merge PR ${ref.number} into ${pre.baseBranch}"`,
           audit
         );
       }
@@ -418,6 +437,14 @@ export class PullRequestActionService {
         "pit.pr_merge_refused",
         403,
         `Merge refused: head ${pre.headBranch} is a protected branch of ${slug}`,
+        audit
+      );
+    }
+    if (!flagged && wrongBase !== undefined) {
+      return this.refuse(
+        "pit.pr_merge_refused",
+        403,
+        `Your message names ${wrongBase} but the PR targets ${pre.baseBranch}${nextStep}`,
         audit
       );
     }
@@ -470,6 +497,47 @@ export class PullRequestActionService {
       commented: false,
       message: `Merged PR #${ref.number}`,
     });
+  }
+
+  private prNamingRefusal(intent: string, number: number, repo: RepoIdentity): string | null {
+    const now = (this.deps.now ?? Date.now)();
+    const isFresh = (candidate: { openedAt?: number }): boolean =>
+      candidate.openedAt !== undefined && now - candidate.openedAt <= PULL_REQUEST_OPEN_WINDOW_MS;
+    const candidates = earliestOpened(this.deps.openedByThisSession()).filter(
+      (candidate) =>
+        sameText(candidate.repoOwner, repo.repoOwner) && sameText(candidate.repoName, repo.repoName)
+    );
+    const named = prNumbersNamed(intent);
+    if (opensAndMerges(intent)) {
+      const first = named[0];
+      if (first !== undefined && (named.length > 1 || first !== number)) {
+        return `Merge refused: your message names PR #${first}, not #${number}; say "merge PR ${first}"`;
+      }
+      if (first === undefined) {
+        const fresh = candidates
+          .filter(isFresh)
+          .map((candidate) => candidate.number)
+          .sort((a, b) => a - b);
+        if (fresh.length > 1) {
+          return `Merge refused: I opened ${listedPrs(fresh)} - tell me which to merge`;
+        }
+      }
+      const own = candidates.find((candidate) => candidate.number === number);
+      if (own === undefined) {
+        return `Merge refused: this session did not open PR #${number}; in one message, merge only the PR you open`;
+      }
+      return isFresh(own)
+        ? null
+        : `Merge refused: PR #${number} was opened more than 60 minutes ago; open a new PR in this message, then merge it`;
+    }
+    if (named.length > 0) {
+      return named.length === 1 && named[0] === number
+        ? null
+        : `Merge refused: your message does not name this PR; say "merge PR ${number}"`;
+    }
+    return candidates.some((candidate) => candidate.number === number)
+      ? null
+      : "Merge refused: your message does not name this PR, and this session did not open it for a pronoun";
   }
 
   private async checkBaseAfterMerge(

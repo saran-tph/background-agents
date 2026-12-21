@@ -2,6 +2,7 @@ import type { SessionArtifact } from "@open-inspect/shared/types/artifacts";
 import type { SandboxIngressEvent } from "@open-inspect/shared/types/sandbox-events";
 import { generateId } from "../../auth/crypto";
 import type { ArtifactRepository } from "../artifact-repository";
+import { parsePullRequestArtifactMetadata } from "../pull-request-snapshot";
 import type { EventRepository } from "../event-repository";
 import type { SessionMessenger } from "../messenger";
 import type { SandboxEventContext } from "./context";
@@ -26,10 +27,20 @@ export class SandboxArtifactEventHandler {
   ): void {
     const artifactType = event.artifactType;
     this.updateLastActivity(context.now);
+    const metadata = event.metadata ?? null;
+    const serialized = metadata ? JSON.stringify(metadata) : null;
+    const existing =
+      artifactType === "pr"
+        ? this.artifactRepository.findPullRequestArtifact(
+            parsePullRequestArtifactMetadata(serialized)
+          )
+        : null;
     const artifactId =
-      typeof event.artifactId === "string" && event.artifactId.length > 0
-        ? event.artifactId
-        : generateId();
+      existing !== null
+        ? existing.id
+        : typeof event.artifactId === "string" && event.artifactId.length > 0
+          ? event.artifactId
+          : generateId();
     const augmentedEvent: Extract<SandboxIngressEvent, { type: "artifact" }> = {
       ...event,
       artifactType,
@@ -40,18 +51,26 @@ export class SandboxArtifactEventHandler {
       id: artifactId,
       type: artifactType,
       url: event.url,
-      metadata: event.metadata ?? null,
-      createdAt: context.now,
+      metadata,
+      createdAt: existing !== null ? existing.created_at : context.now,
       updatedAt: context.now,
     };
 
-    this.artifactRepository.createArtifact({
-      id: artifact.id,
-      type: artifact.type,
-      url: artifact.url,
-      metadata: artifact.metadata ? JSON.stringify(artifact.metadata) : null,
-      createdAt: context.now,
-    });
+    if (existing !== null) {
+      this.artifactRepository.updateArtifact(existing.id, {
+        url: event.url,
+        metadata: serialized,
+        updatedAt: context.now,
+      });
+    } else {
+      this.artifactRepository.createArtifact({
+        id: artifact.id,
+        type: artifact.type,
+        url: artifact.url,
+        metadata: serialized,
+        createdAt: context.now,
+      });
+    }
     this.eventRepository.createEvent({
       id: generateId(),
       type: event.type,
