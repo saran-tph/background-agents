@@ -53,6 +53,12 @@ export function readPinnedTurn(source: ProcessingMessageSource): PinnedTurn | nu
   return source.getProcessingMessageRecord();
 }
 
+export function requesterLabelOf(
+  author: { scm_name: string | null; auth_name: string | null; user_id: string } | null
+): string | null {
+  return author ? (author.scm_name ?? author.auth_name ?? author.user_id) : null;
+}
+
 export interface PullRequestActionDeps {
   sessionId: string;
   sourceControlProvider: SourceControlProvider;

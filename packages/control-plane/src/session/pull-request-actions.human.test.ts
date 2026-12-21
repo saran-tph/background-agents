@@ -6,7 +6,13 @@ import { DatabaseSync } from "node:sqlite";
 import { createNodeSqlStorage } from "../node/sqlite-storage";
 import { EventRepository } from "./event-repository";
 import { MessageRepository } from "./message-repository";
-import { PullRequestActionService, readPinnedTurn, type PinnedTurn } from "./pull-request-actions";
+import {
+  PullRequestActionService,
+  readPinnedTurn,
+  requesterLabelOf,
+  type PinnedTurn,
+} from "./pull-request-actions";
+import { ParticipantRepository } from "./participant-repository";
 import { SessionAttachmentRepository } from "./session-attachment-repository";
 import { initSchema } from "./schema";
 
@@ -34,7 +40,11 @@ function snapshot(
   };
 }
 
-function harness(turn: PinnedTurn | null, pre: { baseBranch?: string } = {}) {
+function harness(
+  turn: PinnedTurn | null,
+  pre: { baseBranch?: string } = {},
+  requesterLabel: string | null = "Saran"
+) {
   const provider = {
     getPullRequest: vi.fn(async (config: { number: number }) =>
       snapshot(config.number, { baseBranch: pre.baseBranch ?? "release-1.0" })
@@ -65,7 +75,7 @@ function harness(turn: PinnedTurn | null, pre: { baseBranch?: string } = {}) {
     resolveCredentialScope: async () => ({ kind: "repositories", repositoryIds: [1] }),
     getSessionRepositories: () => [{ repoOwner: "acme", repoName: "web" }],
     turn: turn === null ? null : { ...turn, intentText: turn.intentText ?? turn.content },
-    requesterLabel: "Saran",
+    requesterLabel,
     openedByThisSession: () => [],
     pitPolicy: policy,
     outboundSecrets: [],
@@ -204,23 +214,31 @@ describe("audit", () => {
   });
 });
 
-describe("merge from a stored processing message", () => {
-  function turnFromStorage(participantUserId: string, source: string): PinnedTurn | null {
+describe("stored processing message through merge and close", () => {
+  const SLACK_ROW_ID = ["b1c46016a9a71267", "735100ae644bd411"].join("");
+  const SLACK_OWNER = ["slack", ["U", "OWNER"].join("")].join(":");
+
+  function storedTurn(
+    participantUserId: string,
+    source: string,
+    content: string
+  ): { turn: PinnedTurn | null; requester: string | null } {
     const db = new DatabaseSync(":memory:");
     try {
       const sql = createNodeSqlStorage(db).sql;
       initSchema(sql);
-      const rowId = ["b1c46016a9a71267", "735100ae644bd411"].join("");
       sql.exec(
-        "INSERT INTO participants (id, user_id, joined_at) VALUES (?, ?, 1)",
-        rowId,
+        "INSERT INTO participants (id, user_id, scm_name, joined_at) VALUES (?, ?, 'Owner Name', 1)",
+        SLACK_ROW_ID,
         participantUserId
       );
       sql.exec(
         `INSERT INTO messages (id, author_id, content, source, status, created_at, author_text)
-         VALUES ('msg-1', ?, 'merge 12', ?, 'processing', 5000, 'merge 12')`,
-        rowId,
-        source
+         VALUES ('msg-1', ?, ?, ?, 'processing', 5000, ?)`,
+        SLACK_ROW_ID,
+        content,
+        source,
+        content
       );
       const repository = new MessageRepository(
         sql,
@@ -228,26 +246,43 @@ describe("merge from a stored processing message", () => {
         new SessionAttachmentRepository(sql),
         new EventRepository(sql, (closure) => closure())
       );
-      return readPinnedTurn(repository);
+      const turn = readPinnedTurn(repository);
+      const author = turn
+        ? new ParticipantRepository(sql).getParticipantByUserId(turn.authorId)
+        : null;
+      return { turn, requester: requesterLabelOf(author) };
     } finally {
       db.close();
     }
   }
 
-  it("merges when the stored Slack owner is the processing author", async () => {
-    const turn = turnFromStorage(["slack", ["U", "OWNER"].join("")].join(":"), "slack");
-    expect(turn?.authorId).toBe(["slack", ["U", "OWNER"].join("")].join(":"));
-    const h = harness(turn, { baseBranch: "release-1.0" });
-    expect(await h.service.mergePullRequest({ pr: "12" })).toMatchObject({ kind: "ok" });
-    expect(h.provider.mergePullRequest).toHaveBeenCalledTimes(1);
+  it("closes with a requester label when the stored Slack owner row is the author", async () => {
+    const { turn, requester } = storedTurn(SLACK_OWNER, "slack", "close 12 done");
+    expect(turn?.authorId).toBe(SLACK_OWNER);
+    expect(requester).toBe("Owner Name");
+    const h = harness(turn, { baseBranch: "release-1.0" }, requester);
+    expect(await h.service.closePullRequest({ pr: "12", comment: "done" })).toMatchObject({
+      kind: "ok",
+    });
+    expect(h.provider.closePullRequest).toHaveBeenCalledTimes(1);
+    expect(h.provider.commentOnPullRequest.mock.calls[0][0].body).toContain(
+      "Closed by Pit on behalf of Owner Name"
+    );
   });
 
-  it("refuses when the stored author is a bot participant", async () => {
-    const h = harness(turnFromStorage("slack-bot", "slack"), { baseBranch: "release-1.0" });
-    expect(await h.service.mergePullRequest({ pr: "12" })).toMatchObject({
+  it("merges when the stored Slack owner row is the author", async () => {
+    const { turn, requester } = storedTurn(SLACK_OWNER, "slack", "merge 12");
+    const h = harness(turn, { baseBranch: "release-1.0" }, requester);
+    expect(await h.service.mergePullRequest({ pr: "12" })).toMatchObject({ kind: "ok" });
+  });
+
+  it("refuses close when the stored author is a bot participant", async () => {
+    const { turn, requester } = storedTurn("slack-bot", "slack", "close 12");
+    const h = harness(turn, { baseBranch: "release-1.0" }, requester);
+    expect(await h.service.closePullRequest({ pr: "12" })).toMatchObject({
       kind: "error",
       status: 403,
     });
-    expect(h.provider.mergePullRequest).not.toHaveBeenCalled();
+    expect(h.provider.closePullRequest).not.toHaveBeenCalled();
   });
 });

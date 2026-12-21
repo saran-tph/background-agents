@@ -154,7 +154,7 @@ import { parseStopAudit, stopAuditEvent } from "./stop-audit";
 import { SessionBudgetHandler } from "./http/handlers/session-budget.handler";
 import { PullRequestHandler } from "./http/handlers/pull-request.handler";
 import { PullRequestActionHandler } from "./http/handlers/pull-request-action.handler";
-import { PullRequestActionService, readPinnedTurn } from "./pull-request-actions";
+import { PullRequestActionService, readPinnedTurn, requesterLabelOf } from "./pull-request-actions";
 import { parsePitOwners } from "../pit/roles";
 import { parsePullRequestArtifactMetadata } from "./pull-request-snapshot";
 import { ParticipantsHandler } from "./http/handlers/participants.handler";
@@ -933,7 +933,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
     const session = sessionCoreRepository.getSession();
     if (!session) return { status: 404, error: "Session not found" };
     const turn = readPinnedTurn(messageRepository);
-    const author = turn ? participantRepository.getParticipantById(turn.authorId) : null;
+    const author = turn ? participantRepository.getParticipantByUserId(turn.authorId) : null;
     return new PullRequestActionService({
       sessionId: session.session_name || session.id,
       sourceControlProvider: sourceControlProvider(),
@@ -943,7 +943,7 @@ export function createSessionRuntime(platform: SessionPlatform, env: Env): Sessi
           .getSessionRepositories()
           .map((entry) => ({ repoOwner: entry.repoOwner, repoName: entry.repoName })),
       turn,
-      requesterLabel: author ? (author.scm_name ?? author.auth_name ?? author.user_id) : null,
+      requesterLabel: requesterLabelOf(author),
       openedByThisSession: () =>
         artifactRepository
           .listArtifacts()
